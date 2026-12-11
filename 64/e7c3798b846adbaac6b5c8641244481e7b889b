@@ -1,0 +1,87 @@
+app/api/follow-up/route.ts
+  s_8bdeafef3733b5::t_ee3f9437d6c17e 1-84
+app/api/research/store.ts
+  s_8bdeafef3733b5::t_cd2fc81af2382d 206-210
+app/api/research/tasks/[id]/candidates/route.ts
+  s_8bdeafef3733b5::t_b2db4f4413cbc4 1,75
+app/api/research/tasks/[id]/evidence/route.ts
+  s_8bdeafef3733b5::t_5d7f0f303f4489 1,43
+app/api/review-score/route.ts
+  s_8bdeafef3733b5::t_8eef16e707bf3d 1-17
+app/api/review/route.ts
+  s_8bdeafef3733b5::t_49a7cc9c9c6039 1-53
+app/api/solution-analysis/route.ts
+  s_8bdeafef3733b5::t_be09917c2c9cae 4-28,32-39,42-43,45-55
+app/api/solution-review/route.ts
+  s_d5bcecc2fb63c0::t_1c431a3e89b2a0 6-29,35,38-39
+app/api/summary/route.ts
+  s_8bdeafef3733b5::t_60dfe52fb97a45 1-108
+app/components/NightingaleIcon.tsx
+  s_d5bcecc2fb63c0::t_3ea3b46d7f2d68 11,15,24-25,50,56,58
+app/components/StageProgress.tsx
+  s_8bdeafef3733b5::t_4231409f9d9401 4
+app/lib/agentRuntime.ts
+  s_8bdeafef3733b5::t_6046c80ea5ddc4 64
+app/lib/localSolutionStore.ts
+  s_d5bcecc2fb63c0::t_41cb51ce4e8ae1 18,21-22,79-98
+app/lib/researchTasks.ts
+  s_8bdeafef3733b5::t_976e531dac0d77 1-12
+app/lib/review-runtime/review-skill-runtime.ts
+  s_8bdeafef3733b5::t_4846ff7f69b637 1-235
+app/lib/review-runtime/review-skills.generated.ts
+  s_8bdeafef3733b5::t_322aafecee8a66 1-59
+app/lib/solutionImageStore.ts
+  s_8bdeafef3733b5::t_957bfacf54f70e 22-27,33-50
+app/projects/new/page.tsx
+  s_8bdeafef3733b5::t_38f1d5c690ef53 83,180-182
+app/projects/retrospective/page.tsx
+  s_d5bcecc2fb63c0::t_e0c4fdb51f0bb4 34
+docs/HANDOFF.md
+  s_1bf53af3fde1cb::t_b91c7a2c682e0b 1-106
+docs/visual-asset-reference/README.md
+  s_d5bcecc2fb63c0::t_06cdc987a772e4 1-33
+docs/visual-asset-reference/agent-reference.md
+  s_d5bcecc2fb63c0::t_38604671a030ba 1-22
+docs/visual-asset-reference/case-pack/index.md
+  s_d5bcecc2fb63c0::t_5fcdc7b8566a3b 1-99
+docs/visual-asset-reference/glossary.md
+  s_d5bcecc2fb63c0::t_666197f8ed884a 1-25
+public/icons/retry-nightingale-regular.svg
+  s_8bdeafef3733b5::t_98b35ff92e847e 1-3
+scripts/browser-agent-worker.mjs
+  s_8bdeafef3733b5::t_8d48ee822e0e10 1273,1281-1285,1293-1297,1401-1414,1569,1589
+scripts/visual-asset-glossary.mjs
+  s_d5bcecc2fb63c0::t_ecde025048a1e4 1-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "64e7c3798b846adbaac6b5c8641244481e7b889b",
+  "prompts": {},
+  "sessions": {
+    "s_1bf53af3fde1cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20795-6710-7621-8df8-11dd9e440777",
+        "model": "unknown"
+      },
+      "human_author": "effiezhu0-0 <effie.zhuruoyan@gmail.com>"
+    },
+    "s_8bdeafef3733b5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1ed7d-898e-7271-86cd-39991b322053",
+        "model": "unknown"
+      },
+      "human_author": "effiezhu0-0 <effie.zhuruoyan@gmail.com>"
+    },
+    "s_d5bcecc2fb63c0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f817-6a56-7d51-a6f4-13845e44b986",
+        "model": "unknown"
+      },
+      "human_author": "effiezhu0-0 <effie.zhuruoyan@gmail.com>"
+    }
+  }
+}
