@@ -203,3 +203,8 @@ export function taskRow(row: Record<string, unknown>) {
     updatedAt: row.updated_at,
   };
 }
+
+export async function isResearchTaskCancelled(taskId: string) {
+  const row = await researchEnv().DB.prepare("SELECT status FROM research_tasks WHERE id = ?").bind(taskId).first<{ status: string }>();
+  return !row || row.status === "cancelled";
+}

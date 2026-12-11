@@ -45,14 +45,12 @@ const optionGroups = [
   },
   { key: "game", title: "游戏类型", single: true, custom: true, options: ["抽奖", "答题", "收集", "养成", "暂不确定"] },
   { key: "problem", title: "当前问题", input: true, single: true, custom: false, options: [] },
-  { key: "audience", title: "目标用户", single: false, custom: true, options: ["小镇青年", "小镇中年", "小镇中产", "小镇家庭", "都市蓝领", "都市家庭", "都市Z世代", "都市中产", "银发一族", "学生族"] },
 ];
 
 const brandOptionGroups = [
   { key: "goal", title: "核心目标", single: false, custom: true, options: ["强化品牌识别", "完成品牌升级", "建立数字一致性", "表达智能能力", "提升年轻感知"] },
   { key: "perception", title: "核心感知", single: false, custom: true, options: ["亲和", "智能", "年轻", "可信", "轻盈", "专业"] },
   { key: "boundary", title: "研究边界", single: false, custom: true, options: ["App Icon", "启动屏", "引导页", "核心界面", "品牌 IP", "数字品牌系统"] },
-  { key: "audience", title: "目标用户", single: false, custom: true, options: ["大众用户", "年轻用户", "家庭用户", "专业用户", "银发用户"] },
 ];
 
 const marketingOptionGroups = [
@@ -60,7 +58,6 @@ const marketingOptionGroups = [
   { key: "perception", title: "核心感知", single: false, custom: true, options: ["热烈", "明确", "可信", "新鲜", "高效", "有品质"] },
   { key: "boundary", title: "研究边界", single: false, custom: true, options: ["电商大促频道会场", "开屏广告"] },
   { key: "campaign", title: "活动节点", single: true, custom: true, options: ["618", "双11", "年货节", "跨年", "中秋节", "端午节", "圣诞节", "七夕", "情人节"] },
-  { key: "audience", title: "目标用户", single: false, custom: true, options: ["大众用户", "年轻用户", "家庭用户", "专业用户", "银发用户"] },
 ];
 
 export default function NewProject() {
@@ -83,7 +80,7 @@ export default function NewProject() {
         const draft = JSON.parse(savedDraft);
         if (draft.designType) setDesignType(draft.designType);
         if (typeof draft.projectName === "string") setProjectName(draft.projectName);
-        if (draft.answers) setAnswers(draft.answers);
+        if (draft.answers) setAnswers(Object.fromEntries(Object.entries(draft.answers).filter(([key]) => key !== "audience")));
         if (draft.customOptions) setCustomOptions(draft.customOptions);
         if (draft.customOpen) setCustomOpen(draft.customOpen);
         if (draft.customValues) setCustomValues(draft.customValues);
@@ -180,8 +177,9 @@ export default function NewProject() {
 
   const createProject = () => {
     if (!canContinue) return;
-    const id = `project-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const project = { designType, projectName: projectName.trim(), projectMode, answers, customOpen, customValues, meetingContext };
+    const id = `project-${crypto.randomUUID()}`;
+    const projectAnswers = Object.fromEntries(Object.entries(answers).filter(([key]) => key !== "audience"));
+    const project = { designType, projectName: projectName.trim(), projectMode, answers: projectAnswers, customOpen, customValues, meetingContext };
     const saved = { id, taskId: id, name: projectName.trim(), kind: projectKind(designType), stage: "项目需求", progress: 0, savedAt: new Date().toISOString(), route: "/projects/overview", project };
     saveCurrentProject(saved);
     window.localStorage.setItem(projectIdKey, id);

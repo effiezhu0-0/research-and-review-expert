@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import PlatformLogo from "./PlatformLogo";
 import { normalizeDesignField, researchProfiles } from "../lib/researchProfiles";
 import { downloadVisualMoodboard } from "../lib/exportVisualMoodboard";
+import { cancelResearchTask } from "../lib/researchTasks";
 
 type VisualSample = {
   id: string;
   capturedAt?: string;
-  platform: "behance" | "pinterest" | "huaban" | "dribbble" | "zcool";
+  platform: "xiaohongshu" | "behance" | "pinterest" | "huaban" | "dribbble" | "zcool";
   projectTitle: string;
   projectUrl: string;
   imageUrl?: string;
@@ -28,6 +29,7 @@ type VisualSample = {
 };
 
 type SelectedTrend = { label?: string; searchTerm?: string; sourceNames?: string[]; rationale?: string };
+type OfficialTrendReport = { sources: Array<{ name: string; url?: string; summary: string; trends: string[] }> };
 
 const monthsAgo = (date: Date, months: number) => new Date(date.getFullYear(), date.getMonth() - months, date.getDate());
 const uniqueCount = (values: string[]) => new Set(values.filter(Boolean)).size;
@@ -69,7 +71,7 @@ export default function VisualTrendBoard({ onSave }: { onSave?: () => void }) {
   const [activity, setActivity] = useState<Record<string, unknown>>({});
   const [selectedTrends, setSelectedTrends] = useState<SelectedTrend[]>([]);
   const [designField, setDesignField] = useState<"interaction" | "brand" | "marketing">("interaction");
-  const [actionBusy, setActionBusy] = useState<"recollect" | "export" | "">("");
+  const [actionBusy, setActionBusy] = useState<"recollect" | "cancel" | "export" | "">("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -112,6 +114,7 @@ export default function VisualTrendBoard({ onSave }: { onSave?: () => void }) {
     name,
     id: name.toLowerCase(),
   })) as Array<{ name: string; id: VisualSample["platform"] }>;
+  const officialTrendReport = activity.officialTrendReport as OfficialTrendReport | undefined;
 
   const running = ["queued", "running"].includes(taskStatus);
   const recollect = async () => {
@@ -126,6 +129,18 @@ export default function VisualTrendBoard({ onSave }: { onSave?: () => void }) {
     if (response?.ok) setTaskStatus("queued");
     else setNotice("重新采集未能启动，请稍后重试。");
     setActionBusy("");
+  };
+  const cancelCollection = async () => {
+    if (!taskId || !running || actionBusy) return;
+    setActionBusy("cancel");
+    setNotice("");
+    try {
+      await cancelResearchTask(taskId);
+      setTaskStatus("cancelled");
+      setNotice("采集已取消。");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "取消采集失败，请稍后重试。");
+    } finally { setActionBusy(""); }
   };
   const exportHtml = async () => {
     if (!samples.length || !taskId || actionBusy) return;
@@ -144,7 +159,7 @@ export default function VisualTrendBoard({ onSave }: { onSave?: () => void }) {
       const result = await downloadVisualMoodboard(projectName, trends.map((trend) => ({
         title: trend.label,
         samples: trend.items.map((sample) => ({ ...sample, taskId })),
-      })));
+      })), officialTrendReport?.sources?.length ? [{ sources: officialTrendReport.sources }] : []);
       setNotice(result.unavailableImages ? `HTML 已导出；${result.unavailableImages} 张图片暂时无法读取，已保留文字和来源链接。` : "HTML 文件已导出。");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "HTML 导出失败，请稍后重试。");
@@ -153,8 +168,16 @@ export default function VisualTrendBoard({ onSave }: { onSave?: () => void }) {
   return (
     <section className="visual-trends">
       <header className="visual-trends-heading">
-        <div><small>VISUAL TREND RESEARCH</small><h2>{designField === "brand" ? "数字品牌视觉方向" : designField === "marketing" ? "大促视觉方向" : "互动游戏视觉趋势"}</h2></div>
+        <div><small>VISUAL REFERENCES</small><h2>{designField === "brand" ? "数字品牌视觉参考" : designField === "marketing" ? "大促视觉参考" : "互动视觉方向与参考"}</h2></div>
       </header>
+
+      {officialTrendReport?.sources?.length ? <section className="official-trend-report">
+        <header><div><small>OFFICIAL TREND RESEARCH</small><h3>官方趋势调研</h3></div><p>独立整理自官方来源，不参与下方竞品视觉方向的生成。</p></header>
+        <div className="official-trend-report-grid">{officialTrendReport.sources.map((source) => <article key={source.name}>
+          <div><strong>{source.name}</strong>{source.url && <a href={source.url} target="_blank" rel="noreferrer">查看来源</a>}</div>
+          <p>{source.summary}</p><ul>{source.trends.map((trend) => <li key={trend}>{trend}</li>)}</ul>
+        </article>)}</div>
+      </section> : null}
 
       {trends.length ? <div className="visual-trend-list">{trends.map((trend, index) => (
         <article key={trend.label} className="signal">
@@ -168,7 +191,9 @@ export default function VisualTrendBoard({ onSave }: { onSave?: () => void }) {
       ))}</div> : <div className="visual-trends-empty"><strong>{running ? "正在采集视觉样本" : "还没有视觉趋势结果"}</strong><span>{running ? `Worker 会同步进入 ${visualPlatforms.map((item) => item.name).join("、")} 详情页。` : "完成研究并确认4个方向后，系统会开始收集参考图。"}</span></div>}
       {notice && <p className="visual-trend-notice" role="status">{notice}</p>}
       <footer className="visual-trend-actions">
-        <button type="button" className="project-overview-action project-overview-action-secondary" disabled={!taskId || running || Boolean(actionBusy)} onClick={() => void recollect()}>{actionBusy === "recollect" ? "正在重新采集…" : "重新采集"}</button>
+        {running
+          ? <button type="button" className="project-overview-action project-overview-action-secondary" disabled={Boolean(actionBusy)} onClick={() => void cancelCollection()}>{actionBusy === "cancel" ? "正在取消…" : "取消当前采集"}</button>
+          : <button type="button" className="project-overview-action project-overview-action-secondary" disabled={!taskId || Boolean(actionBusy)} onClick={() => void recollect()}>{actionBusy === "recollect" ? "正在重新采集…" : "重新采集"}</button>}
         <button type="button" className="project-overview-action project-overview-action-secondary" disabled={!taskId || Boolean(actionBusy)} onClick={onSave}>保存</button>
         <button type="button" className="project-overview-action project-overview-action-primary" disabled={!samples.length || Boolean(actionBusy)} onClick={() => void exportHtml()}>{actionBusy === "export" ? "正在导出…" : "导出 HTML"}</button>
       </footer>

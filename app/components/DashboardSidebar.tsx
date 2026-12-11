@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import PersonalAISettings from "./PersonalAISettings";
 import NightingaleIcon, { NightingaleIconName } from "./NightingaleIcon";
 import { deleteSavedProject, openSavedProject, readSavedProjects, renameSavedProject, SavedProject } from "../lib/savedProjects";
+import { personalIdentityHeaders } from "../lib/personalIdentity";
 
 type DashboardSidebarProps = {
   active?: "home" | "projects" | "project" | "tasks" | "favorites" | "cases" | "feedback" | "strategy" | "standards";
@@ -30,6 +31,7 @@ function SidebarProjectItem({ project, active }: { project: SavedProject; active
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [name, setName] = useState(project.name);
   const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -58,7 +60,20 @@ function SidebarProjectItem({ project, active }: { project: SavedProject; active
     setError("");
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
+    setDeleting(true);
+    try {
+      const response = await fetch(`/api/research/projects/${encodeURIComponent(project.id)}/tasks`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json", ...personalIdentityHeaders() },
+        body: JSON.stringify({ taskIds: [...new Set([project.taskId, ...(project.taskIds || [])])] }),
+      });
+      if (!response.ok) throw new Error("采集任务未能停止，请稍后重试");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "采集任务未能停止，请稍后重试");
+      setDeleting(false);
+      return;
+    }
     deleteSavedProject(project.id);
     setDeleteOpen(false);
     if (active) window.location.href = "/";
@@ -89,8 +104,9 @@ function SidebarProjectItem({ project, active }: { project: SavedProject; active
     {deleteOpen && typeof document !== "undefined" && createPortal(<div className="sidebar-project-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteOpen(false); }}>
       <div className="sidebar-project-dialog" role="alertdialog" aria-modal="true" aria-labelledby={`delete-project-title-${project.id}`}>
         <h2 id={`delete-project-title-${project.id}`}>删除项目</h2>
-        <p>确定删除“{project.name}”吗？删除后项目将从项目列表中移除。</p>
-        <footer><button type="button" onClick={() => setDeleteOpen(false)}>取消</button><button className="danger-button" type="button" onClick={confirmDelete}>删除</button></footer>
+        <p>确定删除“{project.name}”吗？删除后会停止该项目正在进行的采集，并从项目列表中移除。</p>
+        {error && <small role="alert">{error}</small>}
+        <footer><button type="button" disabled={deleting} onClick={() => setDeleteOpen(false)}>取消</button><button className="danger-button" type="button" disabled={deleting} onClick={confirmDelete}>{deleting ? "正在停止…" : "删除"}</button></footer>
       </div>
     </div>, document.body)}
   </div>;
@@ -133,7 +149,6 @@ export default function DashboardSidebar({ active, projectActive = false }: Dash
         {projects.map((project) => (
           <SidebarProjectItem key={project.id} project={project} active={(projectActive || active === "project") && project.id === activeProjectId} />
         ))}
-        {navItem("favorites", "我的收藏", "star")}
       </nav>
       <div className="nav-group" hidden>
         <p>研究资产</p>

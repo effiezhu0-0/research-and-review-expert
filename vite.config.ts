@@ -1,4 +1,5 @@
 import vinext from "vinext";
+import { existsSync, readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import hostingConfig from "./.openai/hosting.json";
 import { sites } from "./build/sites-vite-plugin";
@@ -40,6 +41,10 @@ const localBindingConfig = {
 };
 
 export default defineConfig(async ({ command }) => {
+  const recoveryFile = new URL("./.design-lab/joy-project-recovery.json", import.meta.url);
+  const localProjectRecovery = command === "serve" && existsSync(recoveryFile)
+    ? JSON.parse(readFileSync(recoveryFile, "utf8"))
+    : null;
   // Keep Wrangler and Miniflare state project-local. These are non-secret tool
   // settings; application environment belongs in ignored `.env*` files.
   process.env.WRANGLER_WRITE_LOGS ??= "false";
@@ -59,6 +64,7 @@ export default defineConfig(async ({ command }) => {
   };
 
   return {
+    define: { __LOCAL_PROJECT_RECOVERY__: JSON.stringify(localProjectRecovery) },
     server: isCodexSeatbeltSandbox
       ? { watch: { useFsEvents: false, usePolling: true } }
       : undefined,

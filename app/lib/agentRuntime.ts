@@ -61,7 +61,7 @@ export function resolveAgentRuntime(
     apiBase: url.toString().replace(/\/$/, ""),
     model,
     apiKey,
-    timeoutMs: Number(environment.AGENT_TIMEOUT_MS || options.timeoutMs || 45000),
+    timeoutMs: Number(options.timeoutMs || environment.AGENT_TIMEOUT_MS || 45000),
     source: hasPersonalValue ? "personal" : "environment",
   };
 }

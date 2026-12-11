@@ -1,5 +1,6 @@
 import { ensureResearchSchema, researchEnv, taskRow } from "../../store";
 import { uniqueCandidates } from "../../candidate-dedupe";
+import { researchOwner } from "../../identity";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
@@ -28,8 +29,26 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!["queued", "running", "awaiting_competitor_confirmation", "awaiting_visual_confirmation", "completed", "failed", "needs_login"].includes(status)) {
     return Response.json({ error: "Invalid status" }, { status: 400 });
   }
-  await researchEnv().DB.prepare(
-    "UPDATE research_tasks SET status = ?, error = ?, blocked_source = ?, action_url = ?, activity = ?, worker_id = CASE WHEN ? = 'queued' THEN NULL ELSE worker_id END, updated_at = ? WHERE id = ?"
-  ).bind(status, error, blockedSource, actionUrl, activity ? JSON.stringify(activity) : null, status, new Date().toISOString(), id).run();
+  const pauseRequested = activity?.pauseRequested === true;
+  const result = await researchEnv().DB.prepare(
+    "UPDATE research_tasks SET status = ?, error = ?, blocked_source = ?, action_url = ?, activity = ?, worker_id = CASE WHEN ? = 'queued' OR ? = 1 THEN NULL ELSE worker_id END, updated_at = ? WHERE id = ? AND status != 'cancelled' AND NOT (status = 'awaiting_visual_confirmation' AND json_extract(activity, '$.pauseRequested') = 1 AND NOT (? = 'queued' AND json_extract(?, '$.executionRequested') = 1) AND NOT (? = 'awaiting_visual_confirmation' AND json_extract(?, '$.pauseRequested') = 1))"
+  ).bind(status, error, blockedSource, actionUrl, activity ? JSON.stringify(activity) : null, status, pauseRequested ? 1 : 0, new Date().toISOString(), id, status, activity ? JSON.stringify(activity) : "{}", status, activity ? JSON.stringify(activity) : "{}").run();
+  if (!result.meta.changes) return Response.json({ error: "Task cancelled" }, { status: 409 });
   return Response.json({ id, status, error, blockedSource, actionUrl, activity });
+}
+
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  await ensureResearchSchema();
+  const { id } = await context.params;
+  let owner;
+  try { owner = await researchOwner(request); } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "无法识别当前使用者" }, { status: 401 });
+  }
+  const result = await researchEnv().DB.prepare(`UPDATE research_tasks
+    SET status = 'cancelled', error = '用户已取消采集', blocked_source = NULL, action_url = NULL,
+        worker_id = NULL, updated_at = ?
+    WHERE id = ? AND owner_id = ? AND status IN ('queued', 'running', 'awaiting_competitor_confirmation', 'awaiting_visual_confirmation', 'needs_login')`)
+    .bind(new Date().toISOString(), id, owner.id).run();
+  if (!result.meta.changes) return Response.json({ error: "任务不存在或已结束" }, { status: 409 });
+  return Response.json({ id, status: "cancelled" });
 }

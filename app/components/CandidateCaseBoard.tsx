@@ -109,7 +109,7 @@ export default function CandidateCaseBoard({
           }}
         >
           <div className="evidence-card-meta">
-            <span className="evidence-selection-mark" aria-hidden="true">{isSelected ? "✓" : ""}</span>
+            <span className="evidence-selection-mark" aria-hidden="true" />
             <div>
               <span>{`${sourceNames[item.source || ""] || "来源"} · ${(item.publishedAt || item.capturedAt).slice(0, 10)}`}</span>
               {item.url ? <a className="case-source-link" href={item.url} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}><NightingaleIcon name="arrowUpRight" size={14} />查看来源</a> : null}

@@ -125,7 +125,7 @@ export default function ResearchPage() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         status: "queued",
-        activity: { ...(data?.task?.activity || {}), executionRequested: true, executionRequestedAt: new Date().toISOString(), phase: "visual_reference_queued", message: "已确认视觉方向，开始采集参考图" },
+        activity: { ...(data?.task?.activity || {}), executionRequested: true, executionRequestedAt: new Date().toISOString(), pauseRequested: false, phase: "visual_reference_queued", message: "已确认视觉方向，开始采集参考图" },
       }),
     });
   };
@@ -135,7 +135,7 @@ export default function ResearchPage() {
       <DashboardSidebar projectActive />
 
       <section className="research-main">
-        <ProjectTopbar section={researchMode === "visual" ? "竞品视觉与趋势" : "玩法案例与用户反馈调研"} />
+        <ProjectTopbar section={researchMode === "visual" ? "竞品视觉调研" : "玩法案例与用户反馈调研"} />
 
         <div className="research-content">
           <FlowProgress active={2} />
@@ -178,9 +178,7 @@ export default function ResearchPage() {
                       type="button"
                       aria-label={selected.includes(item.id) ? "取消选择案例" : "选择案例"}
                       onClick={() => toggleSelected(item.id)}
-                    >
-                      {selected.includes(item.id) && <img src="/check-circle-fill.svg" alt="" />}
-                    </button>
+                    />
                     <b>{item.media}</b>
                   </div>
                   <div className="post-mock"><i /><i /><strong>{item.brand}</strong><p>完整来源截图示例占位</p><small>{item.author} · {item.date}</small></div>

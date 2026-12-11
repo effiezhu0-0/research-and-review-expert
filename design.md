@@ -9,7 +9,7 @@
 这是一个面向设计师的研究与决策工作台，而不是营销型后台。界面应安静、清晰、可追溯：证据、结论和下一步行动优先于装饰。
 
 - **Warm neutral first.** 画布、面板和边框以暖灰建立层级；不使用冷蓝灰替代。
-- **White means selected.** 选中为白色表面 `surface/selected` 加深边框 `border/strong`；不能用紫色或分类色铺满选中项。
+- **Neutral selection.** 通用选中使用中性表面 `surface/selected` 加深边框 `border/strong`；既有白色选中组件保留其 variant，不能用紫色或分类色铺满选中项。
 - **Violet is punctuation.** 紫色只用于链接、AI 提示与少量强调，不能成为默认按钮或通用选中背景。
 - **Semantic before primitive.** 业务页面与组件只使用 semantic tokens；primitive 仅用于建立、维护 semantic token。
 - **Flat and structured.** 用表面、1 px 边框和留白分层；默认不使用阴影。
@@ -31,15 +31,16 @@ Figma 现有 collections：
 
 ```css
 :root {
-  --color-bg-canvas: #F7F6F5;
+  --color-bg-canvas: #FCFBFA;
   --color-surface-primary: #FFFFFF;
-  --color-surface-secondary: #F1EEEB;
-  --color-surface-selected: #E0DCD7;
+  --color-surface-secondary: #F7F6F5;
+  --color-surface-selected: #EBE7E4;
   --color-text-primary: #191715;
-  --color-text-muted: #827C76;
-  --color-border-default: #EAE6E2;
-  --color-border-strong: #E0DCD7;
+  --color-text-muted: #BFB9AE;
+  --color-border-default: #EBE7E4;
+  --color-border-strong: #A69F97;
   --color-accent-primary: #6D4ABF;
+  --color-interactive-secondary: #F2F0ED;
 }
 ```
 
@@ -54,11 +55,13 @@ Primitive 色阶用于 token 维护，不直接用于页面样式。
 | Token | Value | Intended source role |
 |---|---:|---|
 | `neutral/0` | `#FFFFFF` | 白色表面 |
-| `neutral/50` | `#F7F6F5` | 暖白画布 |
-| `neutral/75` | `#F1EEEB` | 次级表面 |
-| `neutral/100` | `#EAE6E2` | 默认边框 |
-| `neutral/200` | `#E0DCD7` | 选中表面与强调边框 |
-| `neutral/500` | `#827C76` | 弱文字 |
+| `neutral/50` | `#FCFBFA` | 暖白画布 |
+| `neutral/75` | `#F7F6F5` | 次级表面 |
+| `neutral/100` | `#F2F0ED` | hover / 禁用表面 |
+| `neutral/200` | `#EBE7E4` | 选中表面与默认边框 |
+| `neutral/300` | `#BFB9AE` | 弱文字 |
+| `neutral/400` | `#A69F97` | 强调边框 |
+| `neutral/500` | `#827D79` | 三级文字 |
 | `neutral/700` | `#24211F` | 次级文字 / hover |
 | `neutral/900` | `#191715` | 主文字 / 主操作 |
 | `violet/50` | `#EEEAF6` | 浅紫预留色阶 |
@@ -71,6 +74,7 @@ Primitive 色阶用于 token 维护，不直接用于页面样式。
 | `green/500` | `#1AA145` | 成功 |
 | `red/50` | `#FFE7E9` | 错误 / 品牌分类表面 |
 | `red/500` | `#FF0F23` | 错误 / 品牌分类主色 |
+| `blue/50` | `#F2F8FF` | 信息提示浅色表面 |
 | `pink/50` | `#FEE5F4` | 互动分类表面 |
 | `pink/500` | `#F4008E` | 互动分类主色 |
 | `amber/500` | `#EC9B00` | 警告 |
@@ -82,26 +86,32 @@ Primitive 色阶用于 token 维护，不直接用于页面样式。
 
 | Semantic token | Value | Use |
 |---|---:|---|
-| `bg/canvas` | `#F7F6F5` | 应用与页面背景 |
+| `bg/canvas` | `#FCFBFA` | 应用与页面背景 |
 | `bg/panel` / `surface/primary` | `#FFFFFF` | 卡片、表单、内容面板 |
-| `bg/sidebar` / `surface/secondary` | `#F1EEEB` | 侧栏、次级容器 |
-| `surface/hover` | `#EAE6E2` | 唯一的中性 hover 表面 |
-| `surface/selected` | `#E0DCD7` | 中性选中表面，如已选 chip |
+| `bg/sidebar` / `surface/secondary` | `#F7F6F5` | 侧栏、次级容器 |
+| `surface/hover` | `#F2F0ED` | 唯一的中性 hover 表面 |
+| `surface/selected` | `#EBE7E4` | 中性选中表面，如已选 chip |
 | `text/primary` | `#191715` | 标题、正文、关键数值 |
 | `text/secondary` | `#24211F` | 次级信息 |
-| `text/muted` / `text/tertiary` | `#827C76` | 标签、提示、辅助说明 |
+| `text/muted` | `#BFB9AE` | 仅用于输入框占位提示文字和禁用按钮文字 |
+| `text/tertiary` | `#827D79` | 三级文字、标签、辅助说明和表单提示 |
 | `text/inverse` | `#FFFFFF` | 深色操作中的文字 |
-| `border/default` | `#EAE6E2` | 默认边界与分隔线 |
-| `border/strong` | `#E0DCD7` | 需要强调的边界 |
+| `border/default` | `#EBE7E4` | 默认边界与分隔线 |
+| `border/strong` | `#A69F97` | 需要强调的边界 |
 | `interactive/primary` | `#191715` | Primary Button 背景 |
+| `interactive/secondary` | `#F2F0ED` | Secondary Button 背景，对应 `neutral/100` |
 | `interactive/hover` | `#24211F` | 深色操作 hover |
-| `interactive/disabled` | `#EAE6E2` | 禁用操作表面 |
+| `interactive/disabled` | `#F2F0ED` | 禁用操作表面 |
 | `accent/primary` | `#6D4ABF` | 链接、AI 结果、有限强调 |
 | `accent/surface` | `#DDD8EF` | accent 的浅表面 |
 | `status/success` | `#1AA145` | 完成、成功通知 |
 | `status/warning` | `#EC9B00` | 风险、待注意状态 |
 | `status/error` | `#FF0F23` | 失败、错误通知 |
 | `status/info` | `#177DE6` | 信息提示 |
+| `status/error-surface` | `#FFF4F5` | 红色指标 pill 背景 |
+| `status/info-surface` | `#F2F8FF` | 蓝色信息标签、指标 pill 背景 |
+| `status/success-surface` | `#F2F8F3` | 绿色状态标签、指标 pill 背景 |
+| `status/warning-surface` | `#FFFAEF` | 黄色状态标签、指标 pill 背景 |
 
 ### 3.3 Direction category colors
 
@@ -112,6 +122,10 @@ Primitive 色阶用于 token 维护，不直接用于页面样式。
 | 互动设计 | `category/interaction` | `category/interaction-surface` | `#F4008E` | `#FEE5F4` |
 | 大促设计 | `category/marketing` | `category/marketing-surface` | `#FF7800` | `#FFF1E5` |
 | 品牌设计 | `category/brand` | `category/brand-surface` | `#FF0F23` | `#FFE7E9` |
+
+### 3.4 Metric pill colors
+
+业务指标 pill 按指标名称映射颜色，不按显示顺序变化。同名指标在所有设计点和项目中必须保持相同颜色：参与率、点击率、转化率用浅红；次数、完成率用浅蓝；留存率、退出率、回访率用浅绿。自定义指标使用名称的稳定映射。
 
 设计方向的产品顺序固定为：**互动设计 → 大促设计 → 品牌设计**。
 
@@ -200,7 +214,8 @@ Primitive 色阶用于 token 维护，不直接用于页面样式。
 | `Card` | `Default`, `Selected` | 通用内容卡片、方案或证据选择；12px 圆角、20px padding、12px 内容 gap |
 | `DirectionCard` | `Interaction / Marketing / Brand` × `Default / Hover / Selected` | 项目方向选择 |
 | `NavigationItem` | `Default`, `Active` | 左侧或局部导航 |
-| `Step` | `Future`, `Active`, `Complete` | 项目创建流程与进度 |
+| `Step` | `Future`, `Active`, `Complete` | 项目创建流程与进度；Complete 为 24×24px `status/success` 绿色实心圆，白色 14px 勾；Active 为 24×24px `interactive/primary` 深色圆并显示白色 12px 步骤号；Future 为 `interactive/disabled` 浅灰圆并显示 `text/tertiary` 步骤号 |
+| `Checkbox` | `Unchecked`, `Checked` | 所有多选控件与可多选项的状态标记 |
 | `Notice` | `Information`, `Success`, `Warning`, `Error` | 系统提示与任务反馈 |
 | `IconButton` | `Default`, `Selected`, `Destructive`, `Disabled` | 图标级操作 |
 | `ProjectMode` | `New project`, `Project iteration` | 项目模式选择 |
@@ -213,12 +228,14 @@ Primitive 色阶用于 token 维护，不直接用于页面样式。
 - `Card/Default` 使用 `surface/secondary`；`Card` / `EvidenceCard` 的 selected variant 以白色表面和 `border/strong` 表达；不要改成紫色实底。选中状态还须保留勾选、单选标记等非颜色线索。
 - `Chip/Selected` 仅表示当前选择。活动节点是单选，选择一个即取消其它选项。
 - `Chip/Custom` 用于“自定义”活动节点，输入值仍应通过相邻的明确表单控件收集。
-- `DirectionCard` 使用既有分类色做识别；选中仍遵循白色表面原则。
+- `Checkbox` 按 Figma Checkbox（node `373:114`）实现：固定 20×20px、4px 圆角；未选中为白底与 1px `border/strong` 描边；选中为 `interactive/primary` 黑底和白色勾，勾选图标固定 12×12px 并在方框内水平、垂直居中。Checkbox 只显示勾选框，不附加“选择”等状态文字；触发项本身可有独立名称或说明。
+- `DirectionCard` 使用既有分类色做识别；选中保留既有白色表面 variant，不用分类色铺满。
 - `Label` 使用对应 `category/*` 文字色与浅色表面、胶囊圆角；Figma 标准规格为 14px Medium。项目列表等高密度区域可使用 **12 / 16 px** 的紧凑规格，保持可读性与分类色语义；这是看板实现中的场景扩展，尚未新增为 Figma variant。
 - `Dropdown` 的菜单使用 `surface/primary`、`border/default`、12px 圆角、6px 内边距和 2px 选项间距；选项高 40px、水平内边距 12px、8px 圆角，使用 `Body/Compact`。悬停或键盘聚焦用 `surface/hover`；已选项用勾选图标辅助识别，不以紫色铺底。支持键盘切换、Escape 关闭及点击外部关闭。
 - 项目列表的阶段触发器为紧凑文字样式，菜单复用上述 Dropdown 结构；选项修改后保存至本地项目记录。
 - 主页“新建项目”“最近项目”采用 **20 / 24 px Medium** 的紧凑区块标题；属于页面场景扩展，Figma 原有 `Heading/Section` 仍为 24 / 24。快捷入口的说明与箭头同一水平行居中对齐，箭头使用 16px 图标。
-- Primary Button 每个局部操作区通常只有一个；紫色不作为 Primary Button 的默认底色。
+- Primary Button 每个局部操作区通常只有一个；使用 `interactive/primary`，不带描边；紫色不作为 Primary Button 的默认底色。
+- Secondary Button 使用 `interactive/secondary`（`neutral/100`）作为底色，不带描边。
 - 未设计的 hover、loading、read-only 或复杂组合状态，先使用当前已有 variant 能表达的状态；需要新增时，先补齐 Figma component set 和 token bindings。
 
 ## 8. Product conventions
@@ -245,6 +262,8 @@ Primitive 色阶用于 token 维护，不直接用于页面样式。
 - 单条证据用 `EvidenceCard`；采纳状态只能使用 `Selected` variant。
 - 来源、时间、可信度等低优先级元信息用 `Caption` 或 `Body/Compact`，但不得弱化关键结论。
 - 异步状态通过 `ProgressBar` 和 `Notice` 表达：排队、执行、完成、失败必须可区分。
+- 调研执行进度使用百分比阈值表达进度风险：低于 30% 使用 `status/error` 红色；30%（含）至 80%（不含）使用 `status/warning` 黄色；80%（含）至 100% 使用 `status/success` 绿色。百分比数字与进度条填充保持同色；进度轨道使用中性禁用表面。
+- 流程步骤圆点遵循 Figma `Step`（node `9:79`）：完成态使用绿色实心圆与白色勾，不在圆外悬浮勾选；当前态深色实心圆，未来态浅灰实心圆。
 - 破坏性或不可逆操作使用 `IconButton/Destructive` 或错误语义，并给出清晰文案。
 
 ## 9. Do / don't

@@ -1,4 +1,4 @@
-import { ensureResearchSchema, researchEnv } from "../../../store";
+import { ensureResearchSchema, isResearchTaskCancelled, researchEnv } from "../../../store";
 
 function visualSampleRow(row: Record<string, unknown>) {
   return {
@@ -37,8 +37,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (await isResearchTaskCancelled(taskId)) return Response.json({ error: "Task cancelled" }, { status: 409 });
   const body = await request.json();
-  if (!["behance", "pinterest", "huaban", "dribbble", "zcool"].includes(body.platform)) {
+  if (!["xiaohongshu", "behance", "pinterest", "huaban", "dribbble", "zcool"].includes(body.platform)) {
     return Response.json({ error: "视觉样本来源不在允许的平台范围内" }, { status: 400 });
   }
   if (!body.projectTitle || !body.projectUrl || !body.trendLabel) {
@@ -54,7 +55,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (body.screenshotBase64 && EVIDENCE) {
     screenshotKey = `visual-samples/${taskId}/${id}.jpg`;
     const bytes = Uint8Array.from(atob(body.screenshotBase64), (character) => character.charCodeAt(0));
-    await EVIDENCE.put(screenshotKey, bytes, { httpMetadata: { contentType: "image/jpeg" } });
+    const screenshotMimeType = ["image/jpeg", "image/png", "image/webp"].includes(body.screenshotMimeType)
+      ? body.screenshotMimeType
+      : "image/jpeg";
+    await EVIDENCE.put(screenshotKey, bytes, { httpMetadata: { contentType: screenshotMimeType } });
   }
   await DB.prepare(`INSERT INTO research_visual_samples
     (id, task_id, platform, project_title, project_url, image_url, author, published_at, captured_at, trend_label, visual_features, engagement, authority_tags, game_fit, visual_quality, analysis_reason, selection_reason, reference_type, relevance_score, screenshot_key)
@@ -78,13 +82,33 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
-  const sampleId = new URL(request.url).searchParams.get("sampleId");
-  if (!sampleId && new URL(request.url).searchParams.get("all") === "1") {
-    await researchEnv().DB.prepare("DELETE FROM research_visual_samples WHERE task_id = ?").bind(taskId).run();
-    return new Response(null, { status: 204 });
+  const params = new URL(request.url).searchParams;
+  const sampleId = params.get("sampleId");
+  if (!sampleId && params.get("all") !== "1") {
+    return Response.json({ error: "sampleId is required" }, { status: 400 });
   }
-  if (!sampleId) return Response.json({ error: "sampleId is required" }, { status: 400 });
-  await researchEnv().DB.prepare("DELETE FROM research_visual_samples WHERE id = ? AND task_id = ?")
-    .bind(sampleId, taskId).run();
+
+  const { DB, EVIDENCE } = researchEnv();
+  const selection = sampleId ? "task_id = ? AND id = ?" : "task_id = ?";
+  const bindings = sampleId ? [taskId, sampleId] : [taskId];
+  const { results } = await DB.prepare(
+    `SELECT id, screenshot_key FROM research_visual_samples WHERE ${selection}`
+  ).bind(...bindings).all<{ id: string; screenshot_key: string | null }>();
+
+  for (const sample of results) {
+    // Only remove screenshots created for this sample by the upload route.
+    if (sample.screenshot_key === `visual-samples/${taskId}/${sample.id}.jpg`) {
+      try {
+        if (!EVIDENCE) throw new Error("Evidence storage is unavailable");
+        await EVIDENCE.delete(sample.screenshot_key);
+      } catch (error) {
+        console.error("Failed to delete visual sample screenshot", error);
+        return Response.json({ error: "截图文件删除失败，请重试" }, { status: 500 });
+      }
+    }
+    await DB.prepare("DELETE FROM research_visual_samples WHERE id = ? AND task_id = ?")
+      .bind(sample.id, taskId).run();
+  }
+
   return new Response(null, { status: 204 });
 }

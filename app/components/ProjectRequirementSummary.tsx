@@ -54,7 +54,7 @@ export default function ProjectRequirementSummary({ visualMode = false, visualDi
           <img src="/pencil-line-1-regular.svg" alt="" />
         </button>
       </> : <>
-        <div className="synced-requirements-heading"><small>SELECTED VISUAL DIRECTIONS</small></div>
+        <div className="synced-requirements-heading"><small>视觉方向</small></div>
         <div className="selected-visual-direction-list">{visualDirections.map((direction) => <span key={direction}>{direction}</span>)}</div>
       </>}
     </section>

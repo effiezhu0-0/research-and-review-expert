@@ -1,4 +1,4 @@
-import { ensureResearchSchema, researchEnv } from "../../../store";
+import { ensureResearchSchema, isResearchTaskCancelled, researchEnv } from "../../../store";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
@@ -40,6 +40,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (await isResearchTaskCancelled(taskId)) return Response.json({ error: "Task cancelled" }, { status: 409 });
   const body = await request.json();
   const items = Array.isArray(body.evidence) ? body.evidence : [];
   const { DB, EVIDENCE } = researchEnv();

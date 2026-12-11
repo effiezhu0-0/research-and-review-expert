@@ -31,7 +31,7 @@ export default function RetrospectivePage() {
     <StageProgress steps={["指标验证", "复盘结论"]} active={1} />
     <header className="solution-hero"><p>POST-LAUNCH VALIDATION</p><h1>用上线数据验证设计判断是否成立。</h1><span>按设计点记录基线、目标和实际结果，区分“没有提升”与“暂时无法归因”。</span></header>
     {!solution ? <section className="workflow-empty"><span><NightingaleIcon name="arrowUpRight" size={24} /></span><h2>复盘需要一个已导入的方案</h2><p>先建立设计点与预期指标，才能在上线后逐项验证。</p><button type="button" onClick={() => { window.location.href = "/projects/import"; }}>先导入方案</button></section> : <>
-      <section className="review-summary retrospective-summary"><div><small>复盘对象</small><strong>{solution.solutionName}</strong><span>{solution.version} · {solution.projectName}</span></div><label>上线日期<input type="date" value={launchedAt} onChange={(e) => setLaunchedAt(e.target.value)} /></label><div><small>已验证有效</small><strong>{effective} / {items.length}</strong><span>设计点</span></div></section>
+      <section className="review-summary retrospective-summary"><div><small>复盘对象</small><strong>{solution.solutionName}</strong><span>设计时间：{solution.designAt || "未记录"} · {solution.projectName}</span></div><label>上线日期<input type="date" value={launchedAt} onChange={(e) => setLaunchedAt(e.target.value)} /></label><div><small>已验证有效</small><strong>{effective} / {items.length}</strong><span>设计点</span></div></section>
       <section className="workflow-section">
         <div className="workflow-heading"><div><small>VALIDATION</small><h2>指标验证</h2></div><span>结论应基于同一口径与观察周期</span></div>
         <div className="validation-list">{solution.designPoints.map((point, index) => {

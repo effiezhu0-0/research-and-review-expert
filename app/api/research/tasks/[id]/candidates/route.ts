@@ -1,4 +1,4 @@
-import { ensureResearchSchema, researchEnv } from "../../../store";
+import { ensureResearchSchema, isResearchTaskCancelled, researchEnv } from "../../../store";
 import { candidatesAreDuplicates, canonicalVoiceDetailUrl, hasVoiceFeedbackId, normalizedText, uniqueCandidates } from "../../../candidate-dedupe";
 
 function candidateRow(row: Record<string, unknown>) {
@@ -72,6 +72,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (await isResearchTaskCancelled(taskId)) return Response.json({ error: "Task cancelled" }, { status: 409 });
   const body = await request.json();
   const items = Array.isArray(body.candidates) ? body.candidates : [];
   const invalidVoiceItem = items.find((item) => String(item?.source || "") === "voice_of_user" && !hasVoiceFeedbackId(item?.url));

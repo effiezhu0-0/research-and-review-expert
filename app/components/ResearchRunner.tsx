@@ -9,8 +9,9 @@ import {
 import PlatformLogo from "./PlatformLogo";
 import NightingaleIcon from "./NightingaleIcon";
 import { normalizeDesignField, researchProfiles } from "../lib/researchProfiles";
+import { cancelResearchTask } from "../lib/researchTasks";
 
-type TaskState = "queued" | "running" | "awaiting_competitor_confirmation" | "awaiting_visual_confirmation" | "completed" | "failed" | "needs_login" | "local";
+type TaskState = "queued" | "running" | "awaiting_competitor_confirmation" | "awaiting_visual_confirmation" | "completed" | "failed" | "needs_login" | "cancelled" | "local";
 type ResearchActivity = {
   phase?: string;
   currentQuery?: string;
@@ -27,6 +28,7 @@ type ResearchActivity = {
   degraded?: boolean;
   degradationReason?: string;
   visualOnly?: boolean;
+  officialTrendReport?: { sources: Array<{ name: string; url?: string; summary: string; trends: string[] }> };
   visualDirections?: Array<{ label: string; sourceNames?: string[]; rationale?: string; sampleIds?: string[] }>;
   visualCompetitors?: Array<{ name: string; reason?: string; source?: string }>;
   visualCompetitorsConfirmed?: boolean;
@@ -71,7 +73,7 @@ const sourceCopy = [
   { id: "weibo", platform: "weibo" as const, name: "微博", detail: "采集相关讨论与真实反馈" },
   { id: "voiceOfUser", platform: "voiceOfUser" as const, name: "用户之声", detail: "采集用户问题与体验反馈" },
   { id: "xiaohongshuVisual", platform: "xiaohongshu" as const, name: "竞品视觉", detail: "识别主要竞品并逐个采集视觉案例" },
-  { id: "officialTrends", name: "趋势对照", detail: "读取官方趋势并与竞品视觉特征交叉比较" },
+  { id: "officialTrends", name: "官方趋势", detail: "独立整理官方趋势，不参与竞品视觉方向归纳" },
 ];
 const referenceSourceCopy = [
   { id: "behance", platform: "behance" as const, name: "Behance", detail: "逐条进入项目详情，分析完整视觉系统" },
@@ -88,6 +90,7 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
   const [taskId, setTaskId] = useState("");
   const [status, setStatus] = useState<TaskState>("queued");
   const previousStatus = useRef<TaskState>("queued");
+  const pollingStopped = useRef(false);
   const [error, setError] = useState("");
   const [blockedSource, setBlockedSource] = useState("");
   const [actionUrl, setActionUrl] = useState("");
@@ -97,6 +100,8 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
   const [clock, setClock] = useState(0);
   const [visualCandidates, setVisualCandidates] = useState<Array<{ id: string; title: string; url?: string; keywords?: string[]; excerpt?: string; mediaKeys?: string[]; screenshotKey?: string }>>([]);
   const [confirming, setConfirming] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
   const [selectedDirections, setSelectedDirections] = useState<string[]>([]);
   const initializedDirectionLabels = useRef("");
   const [selectedCompetitors, setSelectedCompetitors] = useState<string[]>([]);
@@ -108,6 +113,7 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
   const [designField, setDesignField] = useState<"interaction" | "brand" | "marketing">("interaction");
   const [researchMode, setResearchMode] = useState<"play" | "visual">("play");
   const [visualResearchPath, setVisualResearchPath] = useState<"trend" | "existing">("trend");
+  const [includeOfficialTrends, setIncludeOfficialTrends] = useState(false);
   const [configuredFeedbackPlatforms, setConfiguredFeedbackPlatforms] = useState<string[] | null>(null);
 
   useEffect(() => {
@@ -126,6 +132,7 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
       setDesignField(normalizeDesignField(draft.designType));
       setResearchMode(draft.researchMode === "visual" ? "visual" : "play");
       setVisualResearchPath(draft.visualResearchPath === "existing" ? "existing" : "trend");
+      if (typeof draft.includeOfficialTrends === "boolean") setIncludeOfficialTrends(draft.includeOfficialTrends);
       if (Array.isArray(draft.feedbackPlatforms)) setConfiguredFeedbackPlatforms(draft.feedbackPlatforms.map(String));
     } catch { /* keep default */ }
     queueMicrotask(() => {
@@ -148,15 +155,36 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
   }, []);
 
   useEffect(() => {
+    const onProjectDeleted = (event: Event) => {
+      const projectId = (event as CustomEvent<{ projectId?: string }>).detail?.projectId;
+      if (projectId && projectId !== window.localStorage.getItem("design-lab-current-project-id")) return;
+      pollingStopped.current = true;
+      window.sessionStorage.removeItem("design-lab-start-research");
+      setStatus("cancelled");
+      setError("项目已删除，采集已停止");
+    };
+    window.addEventListener("design-lab-project-deleted", onProjectDeleted);
+    return () => window.removeEventListener("design-lab-project-deleted", onProjectDeleted);
+  }, []);
+
+  useEffect(() => {
     if (!taskId) return;
     let stopped = false;
     const check = async () => {
+      if (stopped || pollingStopped.current) return;
       try {
         const response = await fetch(`/api/research/tasks/${taskId}`, { cache: "no-store" });
         if (!response.ok) throw new Error("无法读取任务状态");
         const data = await response.json();
-        if (stopped) return;
+        if (stopped || pollingStopped.current) return;
         setStatus(data.task.status);
+        if (data.task.status === "cancelled") {
+          pollingStopped.current = true;
+          window.sessionStorage.removeItem("design-lab-start-research");
+          setError(data.task.error || "采集已停止");
+          onStatusChange?.("cancelled");
+          return;
+        }
         if (data.task.status === "awaiting_competitor_confirmation" && previousStatus.current !== "awaiting_competitor_confirmation") {
           setSelectedCompetitors((data.task.activity?.visualCompetitors || []).map((item: { name: string }) => item.name));
         }
@@ -194,11 +222,11 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
 
   const visualOnly = Boolean(activity?.visualOnly) || researchMode === "visual";
   const referenceStage = visualOnly && (visualResearchPath === "existing" || Boolean(activity?.visualDirectionsConfirmed));
-  const fieldResearchName = visualOnly ? "竞品视觉与趋势" : designField === "brand" ? "数字品牌案例与反馈" : designField === "marketing" ? "大促案例与反馈" : "玩法案例与用户反馈调研";
+  const fieldResearchName = visualOnly ? "竞品视觉调研" : designField === "brand" ? "数字品牌案例与反馈" : designField === "marketing" ? "大促案例与反馈" : "玩法案例与用户反馈调研";
   const runningHeadline = referenceStage ? `${researchProfiles[designField].referenceSources.length}个视觉平台正在同步研究`
     : activity?.phase === "xhs_competitor_discovery" ? "正在识别主要竞品"
       : activity?.phase === "xhs_visual_searching" ? "竞品视觉案例研究中"
-      : activity?.phase === "official_trend_reading" ? "视觉趋势交叉分析中"
+      : activity?.phase === "official_trend_reading" ? "正在独立整理官方趋势"
         : designField === "interaction" && !visualOnly ? "玩法案例与用户反馈调研中" : `${fieldResearchName}中`;
   const headline = status === "queued" ? (referenceStage ? `${researchProfiles[designField].referenceSources.length}个视觉平台正在同步研究` : `${fieldResearchName}研究正在排队`)
     : status === "running" ? runningHeadline
@@ -206,6 +234,7 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
       : status === "awaiting_visual_confirmation" ? "确认4个视觉方向"
       : status === "completed" ? `已找到 ${candidateCount} 个候选案例`
       : status === "needs_login" ? "需要完成平台登录"
+          : status === "cancelled" ? "项目已删除，采集已停止"
           : status === "failed" ? "研究任务执行失败"
             : "本地研究任务已准备";
   const progress = useMemo(() => {
@@ -225,7 +254,55 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
   const profileSources = researchProfiles[designField].researchSources.map((name, index) => ({ id: `profile-${index}`, name, detail: designField === "brand" ? "按数字载体保留完整来源证据" : "按会场与开屏边界保留完整来源证据" }));
   const referenceIds = ["behance", "pinterest"];
   const selectedFeedbackPlatforms = activity?.selectedFeedbackPlatforms ?? configuredFeedbackPlatforms;
-  const visibleSources = referenceStage ? referenceSourceCopy.filter((source) => referenceIds.includes(source.id)) : visualOnly ? sourceCopy.filter((source) => source.id !== "xiaohongshu" && source.id !== "weibo" && source.id !== "voiceOfUser") : designField === "interaction" ? sourceCopy.filter((source) => ["xiaohongshu", "weibo", "voiceOfUser"].includes(source.id) && (!selectedFeedbackPlatforms || selectedFeedbackPlatforms.includes(source.id))) : profileSources;
+  const visibleSources = referenceStage
+    ? referenceSourceCopy.filter((source) => referenceIds.includes(source.id))
+    : visualOnly
+      ? sourceCopy.filter((source) => source.id !== "xiaohongshu" && source.id !== "weibo" && source.id !== "voiceOfUser" && (source.id !== "officialTrends" || includeOfficialTrends))
+      : designField === "interaction"
+        ? sourceCopy.filter((source) => ["xiaohongshu", "weibo", "voiceOfUser"].includes(source.id) && (!selectedFeedbackPlatforms || selectedFeedbackPlatforms.includes(source.id)))
+        : profileSources;
+  const cancelCollection = async () => {
+    if (!taskId || cancelling) return;
+    setCancelling(true);
+    setCancelError("");
+    try {
+      if (referenceStage && activity?.visualDirections?.length) {
+        const response = await fetch(`/api/research/tasks/${taskId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            status: "awaiting_visual_confirmation",
+            error: null,
+            blockedSource: null,
+            actionUrl: null,
+            activity: {
+              ...activity,
+              visualDirectionsConfirmed: true,
+              executionRequested: false,
+              pauseRequested: true,
+              phase: "visual_reference_pending",
+              message: "参考图采集已取消，可调整视觉方向后重新采集",
+            },
+          }),
+        });
+        if (!response.ok) throw new Error("返回视觉方向确认页失败，请稍后重试");
+        setStatus("awaiting_visual_confirmation");
+        setError("");
+        setBlockedSource("");
+        setActionUrl("");
+        onStatusChange?.("awaiting_visual_confirmation");
+      } else {
+        await cancelResearchTask(taskId);
+        pollingStopped.current = true;
+        window.sessionStorage.removeItem("design-lab-start-research");
+        setStatus("cancelled");
+        setError("采集已取消");
+        onStatusChange?.("cancelled");
+      }
+    } catch (caught) {
+      setCancelError(caught instanceof Error ? caught.message : "取消采集失败，请稍后重试");
+    } finally { setCancelling(false); }
+  };
   const resumeResearch = async () => {
     if (!taskId) return;
     const response = await fetch(`/api/research/tasks/${taskId}`, {
@@ -347,7 +424,7 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         status: "awaiting_visual_confirmation",
-        activity: { ...activity, visualDirections: chosenDirections, visualDirectionsConfirmed: true, phase: "visual_reference_pending", message: "案例与视觉方向已确认" },
+        activity: { ...activity, visualDirections: chosenDirections, visualDirectionsConfirmed: true, executionRequested: false, pauseRequested: true, phase: "visual_reference_pending", message: "案例与视觉方向已确认" },
       }),
     }).catch(() => null);
     if (response?.ok) {
@@ -358,7 +435,7 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
   };
 
   return (
-    <section className={`research-runner status-${status} ${visualOnly ? "visual-only" : ""} ${status === "awaiting_visual_confirmation" ? "visual-direction-confirmation-stage" : ""}`}>
+    <section className={`research-runner status-${status} ${visualOnly ? "visual-only" : ""} ${status === "awaiting_visual_confirmation" ? "visual-direction-confirmation-stage" : ""}`} data-progress-band={progress < 30 ? "low" : progress < 80 ? "mid" : "high"}>
       {status !== "awaiting_visual_confirmation" && <div className="runner-heading">
         <div><h1>{headline}</h1></div>
         <strong>{progress}%</strong>
@@ -379,7 +456,7 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
                   ? <div className="visual-source-minimal"><PlatformLogo platform={"platform" in source && source.platform ? source.platform : "xiaohongshu"} /><strong>{source.id === "xiaohongshuVisual" ? "视觉案例" : source.name}</strong></div>
                   : <div className="runner-source-copy"><strong>{"platform" in source && source.platform && <PlatformLogo platform={source.platform} />} {source.name}</strong><small>{source.detail}</small></div>}
               <span className="visual-source-count">{isOfficialTrendCard
-                ? `案例 ${activity?.visualDirections?.length || 0} 条`
+                ? `官方来源 ${activity?.officialTrendReport?.sources?.length || 0} 个`
                 : isPlatformCard ? `案例 ${captured} 条`
                   : sourceProgress?.phase === "skipped" ? "已忽略"
                     : referenceIds.includes(source.id) ? `已浏览 ${viewed} 条 · 采集案例 ${captured} 条`
@@ -391,12 +468,20 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
       {status === "awaiting_visual_confirmation" && (
         <section className="visual-direction-confirmation">
           <header><h2>确认视觉方向</h2></header>
+          {activity?.officialTrendReport?.sources?.length ? <section className="official-trend-report">
+            <header><div><small>OFFICIAL TREND RESEARCH</small><h3>官方趋势调研</h3></div><p>独立整理自官方来源，不参与下方竞品视觉方向的生成。</p></header>
+            <div className="official-trend-report-grid">{activity.officialTrendReport.sources.map((source) => <article key={source.name}>
+              <div><strong>{source.name}</strong>{source.url && <a href={source.url} target="_blank" rel="noreferrer">查看来源</a>}</div>
+              <p>{source.summary}</p>
+              {!!source.trends.length && <ul>{source.trends.map((trend) => <li key={trend}>{trend}</li>)}</ul>}
+            </article>)}</div>
+          </section> : null}
           <div className="visual-direction-grid">
             {(activity?.visualDirections || []).map((direction) => {
               const examples = visualCandidates.filter((item) => direction.sampleIds?.includes(item.id)).slice(0, 4);
               const isSelected = selectedDirections.includes(direction.label);
               return <article className={isSelected ? "selected" : ""} key={direction.label} role="button" tabIndex={0} aria-pressed={isSelected} onClick={() => setSelectedDirections((current) => isSelected ? current.filter((label) => label !== direction.label) : [...current, direction.label])} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedDirections((current) => isSelected ? current.filter((label) => label !== direction.label) : [...current, direction.label]); } }}>
-                <div className="visual-direction-card-heading"><header><div className="visual-direction-card-index"><span className="visual-direction-selection" aria-hidden="true">{isSelected ? "✓" : ""}</span><small>视觉方向 {String((activity?.visualDirections || []).findIndex((item) => item.label === direction.label) + 1).padStart(2, "0")}</small></div><h3>{direction.label}</h3><p>{direction.rationale || "由竞品截图与官方趋势交叉形成的视觉方向。"}</p></header></div>
+                <div className="visual-direction-card-heading"><header><div className="visual-direction-card-index"><span className="visual-direction-selection" aria-hidden="true"></span><small>视觉方向 {String((activity?.visualDirections || []).findIndex((item) => item.label === direction.label) + 1).padStart(2, "0")}</small></div><h3>{direction.label}</h3><p>{direction.rationale || "根据小红书竞品案例归纳的视觉风格描述。"}</p></header></div>
                 <div className="visual-direction-examples">{examples.map((item) => (
                   <a key={item.id} href={item.url} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -413,7 +498,7 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
       {status === "awaiting_competitor_confirmation" && (
         <section className="visual-direction-confirmation competitor-confirmation">
           <header><div><h2>已提取竞品关键词</h2></div><div className="competitor-confirmation-actions"><button className="secondary-button" type="button" disabled={retryingCompetitorSearch || confirmingCompetitors} onClick={() => void retryCompetitorSearch()}>{retryingCompetitorSearch ? "正在搜索…" : "重新搜索"}</button></div></header>
-          {activity?.visualCompetitorExtractionNeedsReview && <div className="competitor-extraction-note"><strong>需要人工操作</strong><span>暂未从面板卡片中可靠提取出名称。可以重新搜索，或放大截图后手动添加竞品。</span></div>}
+          {activity?.visualCompetitorExtractionNeedsReview && <div className="competitor-extraction-note"><strong>需要人工操作</strong><span>暂未从右侧推荐面板中可靠提取出竞品名称。可以重新搜索，或放大截图后手动添加竞品。</span></div>}
           {Boolean(activity?.visualCompetitorPanelScreenshotCount) && <div className="competitor-panel-shots">{Array.from({ length: activity?.visualCompetitorPanelScreenshotCount || 0 }, (_, index) => <button key={index} type="button" className="competitor-panel-shot" onClick={() => setActiveCompetitorScreenshot(index)} aria-label={`放大查看竞品推荐面板截图 ${index + 1}`}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={`/api/research/tasks/${taskId}/competitor-panel?index=${index}`} alt={`竞品推荐面板截图 ${index + 1}`} />
@@ -465,9 +550,9 @@ export default function ResearchRunner({ onComplete, candidateSelectionCount = 0
           <button className="primary" type="button" onClick={resumeResearch}>重新研究</button>
         </div>
       )}
-      {(status === "local" || status === "queued" || status === "running" || localTask) && <footer>
-        <span>{status === "local" ? "研究服务尚未连接。" : status === "queued" || status === "running" ? "你可以先离开，研究完成后再回来查看结果。" : ""}</span>
-        <div>{localTask && <button type="button" onClick={() => downloadResearchTask(localTask)}>下载本地任务</button>}</div>
+      {(status === "local" || status === "queued" || status === "running" || status === "cancelled" || localTask) && <footer>
+        <span>{status === "local" ? "研究服务尚未连接。" : status === "queued" || status === "running" ? "你可以先离开，研究完成后再回来查看结果。" : status === "cancelled" ? "采集已停止。" : ""}{cancelError && <em role="alert">{cancelError}</em>}</span>
+        <div>{(status === "queued" || status === "running") && <button className="project-overview-action project-overview-action-secondary" type="button" disabled={cancelling} onClick={() => void cancelCollection()}>{cancelling ? "正在取消…" : "取消当前采集"}</button>}{localTask && <button type="button" onClick={() => downloadResearchTask(localTask)}>下载本地任务</button>}</div>
       </footer>}
     </section>
   );

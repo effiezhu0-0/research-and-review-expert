@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import DashboardSidebar from "./components/DashboardSidebar";
 import NightingaleIcon from "./components/NightingaleIcon";
-import { openSavedProject, readSavedProjects, SavedProject, updateProjectStage } from "./lib/savedProjects";
+import { openSavedProject, readSavedProjects, restoreLocalProject, SavedProject, updateProjectStage } from "./lib/savedProjects";
 
 type HomeProject = { saved: SavedProject; name: string; kind: string; stage: string; updated: string; progress: number };
 
@@ -52,6 +52,7 @@ export default function Home() {
   useEffect(() => {
     queueMicrotask(() => {
       try {
+        restoreLocalProject();
         setProjects(readSavedProjects().map((saved) => ({
           saved,
           name: saved.name,

@@ -15,8 +15,7 @@ const workerPairToken = process.env.WORKER_PAIR_TOKEN || "";
 const pollMs = Number(process.env.RESEARCH_POLL_MS || 5000);
 const maxQueries = Number(process.env.RESEARCH_MAX_QUERIES || 3);
 const actionDelayMs = Number(process.env.RESEARCH_ACTION_DELAY_MS || 800);
-const visualDetailsPerTrend = Number(process.env.RESEARCH_VISUAL_DETAILS_PER_TREND || 10);
-const visualDetailsPerPlatform = 40;
+const visualDetailsPerKeyword = 10;
 const visualSamplesPerTrend = 10;
 const visualCardsPerSearch = 30;
 // Visual competitor research is deliberately bounded separately from the number
@@ -108,7 +107,9 @@ async function api(path, init = {}) {
     headers: { "content-type": "application/json", ...(init.headers || {}) },
   });
   if (!response.ok && response.status !== 204) {
-    throw new Error(`看板接口 ${path} 返回 ${response.status}`);
+    const error = new Error(response.status === 409 ? "研究任务已停止" : `看板接口 ${path} 返回 ${response.status}`);
+    if (response.status === 409) error.code = "TASK_CANCELLED";
+    throw error;
   }
   return response;
 }
@@ -209,6 +210,18 @@ async function collectRightPanelRecommendations(page, { captureScreenshot = true
       });
       const parent = parentAcrossShadow(element);
       const parentText = clean(parent?.innerText || parent?.textContent).slice(0, 220);
+      let recommendationEntryText = "";
+      let entryNode = parent;
+      for (let depth = 0; depth < 5 && entryNode; depth += 1) {
+        const entryText = clean(entryNode.innerText || entryNode.textContent).slice(0, 220);
+        const colonEntry = entryText.match(/^(.{2,48}?)[：:]\s*(.{8,})$/);
+        if (colonEntry && clean(colonEntry[1]) === clean(text)) {
+          recommendationEntryText = entryText;
+          break;
+        }
+        entryNode = parentAcrossShadow(entryNode);
+      }
+      const isRecommendationEntry = isBlue && Boolean(recommendationEntryText);
       const hasCompetitorLabelStructure = Boolean(element.closest("li, [role='listitem']"))
         || (parentText.toLowerCase().startsWith(text.toLowerCase()) && /^[：:]/.test(parentText.slice(text.length).trimStart()));
       const isNamedElement = element.matches("a[href], [role='link'], [class*='title'], [class*='name']")
@@ -219,9 +232,10 @@ async function collectRightPanelRecommendations(page, { captureScreenshot = true
       candidates.push({
         name,
         url: element.href || element.closest("a[href]")?.href || "",
-        context: parentText,
+        context: recommendationEntryText || parentText,
         blue: isBlue,
         fromRecommendationTitle: isNamedElement,
+        fromRecommendationEntry: isRecommendationEntry,
         x: Math.round(rect.left),
         y: Math.round(rect.top),
       });
@@ -255,7 +269,10 @@ async function collectRightPanelRecommendations(page, { captureScreenshot = true
       candidates.push({ name, url: nameElement.element.href || nameElement.element.closest("a[href]")?.href || "", context: cardText, blue: false, fromRecommendationCard: true, x: Math.round(nameElement.rect.left), y: Math.round(nameElement.rect.top) });
     }
     const unique = new Map();
-    for (const item of candidates.sort((a, b) => Number(b.blue) - Number(a.blue) || Number(b.fromRecommendationCard) - Number(a.fromRecommendationCard) || a.y - b.y || a.x - b.x)) {
+    for (const item of candidates.sort((a, b) =>
+      Number(Boolean(b.fromRecommendationCard || b.fromRecommendationEntry)) - Number(Boolean(a.fromRecommendationCard || a.fromRecommendationEntry))
+      || Number(b.blue) - Number(a.blue) || a.y - b.y || a.x - b.x
+    )) {
       if (/^(更多|展开|收起|搜索|查看|详情|小红书|笔记|用户|点点(?:\s*ai)?|问点点|ai)$/i.test(item.name)) continue;
       if (!unique.has(item.name.toLowerCase())) unique.set(item.name.toLowerCase(), item);
     }
@@ -276,7 +293,7 @@ async function collectRightPanelRecommendations(page, { captureScreenshot = true
   for (const item of recommendations) {
     const key = item.name.toLowerCase();
     const existing = unique.get(key);
-    if (!existing || Number(item.blue || item.fromRecommendationCard) > Number(existing.blue || existing.fromRecommendationCard)) unique.set(key, item);
+    if (!existing || Number(Boolean(item.fromRecommendationCard || item.fromRecommendationEntry)) > Number(Boolean(existing.fromRecommendationCard || existing.fromRecommendationEntry))) unique.set(key, item);
   }
   const text = frameResults.map((result) => result?.text || "").filter(Boolean).join("\n").slice(0, 12000);
   let screenshotBase64 = "";
@@ -1865,7 +1882,20 @@ async function collectVisibleCards(page) {
 }
 
 async function searchCandidates(page, query, agent, onVisibleCards = null) {
-  await page.goto("https://www.xiaohongshu.com/explore", { waitUntil: "commit", timeout: 15000 });
+  const exploreUrl = "https://www.xiaohongshu.com/explore";
+  const navigationOptions = { waitUntil: "commit", timeout: 15000 };
+  try {
+    await page.goto(exploreUrl, navigationOptions);
+  } catch (error) {
+    if (page.isClosed() || !/net::ERR_ABORTED/.test(String(error))) throw error;
+    console.warn("小红书首页导航中断，稍后重试一次");
+    await page.waitForTimeout(1000);
+    try {
+      await page.goto(exploreUrl, navigationOptions);
+    } catch (retryError) {
+      throw new Error("无法打开小红书首页，重试后仍失败。请检查专用 Chrome 能否打开小红书，再重新开始研究。", { cause: retryError });
+    }
+  }
   await page.locator("body").waitFor({ state: "visible", timeout: 15000 });
   await page.waitForTimeout(1200);
   await pageGuard(page);
@@ -2167,7 +2197,7 @@ async function openCandidate(page, card, project, query, agent) {
 }
 
 function buildVisualQueries(selection, directions) {
-  const forbidden = /\b(?:game|gaming|gamified|campaign|interactive|engagement|retention)\b|游戏|养成|收集|抽奖|答题|任务|闯关|合成|互动/gi;
+  const forbidden = /\b(?:gamified|gameplay|engagement|retention|conversion|retention|monetization)\b|玩法机制|留存目标|转化目标|业务目标/gi;
   const selected = Array.isArray(selection?.trends) ? selection.trends : [];
   if (!Array.isArray(directions) || !directions.length || selected.length !== directions.length) {
     throw new Error("AI 未能为每个已确认视觉方向生成搜索词，请重新生成搜索词后再采集");
@@ -2175,16 +2205,96 @@ function buildVisualQueries(selection, directions) {
   const normalized = selected.map((trend, index) => ({
     key: `official-${index + 1}`,
     label: String(directions[index]?.label || "").trim(),
+    styleKeywords: [...new Set((Array.isArray(trend.styleKeywords) ? trend.styleKeywords : [])
+      .map((term) => String(term).replace(forbidden, " ").replace(/[^a-z0-9\s-]/gi, " ").replace(/\s+/g, " ").trim().toLowerCase())
+      .filter((term) => term.split(/\s+/).length >= 1 && term.split(/\s+/).length <= 4)
+    )].slice(0, 8),
     queries: [...new Set((Array.isArray(trend.searchTerms) ? trend.searchTerms : [])
-      .map((term) => String(term).replace(forbidden, " ").replace(/[^a-z0-9\s-]/gi, " ").replace(/\s+/g, " ").trim())
-      .filter((term) => term.split(/\s+/).length >= 2 && term.split(/\s+/).length <= 4)
-    )].slice(0, 5),
+      .map((term) => String(term).replace(forbidden, " ").replace(/[^a-z0-9\s-]/gi, " ").replace(/\s+/g, " ").trim().toLowerCase())
+      .filter((term) => /[a-z]/.test(term) && term.split(/\s+/).length <= 6)
+    )].slice(0, 2),
     reports: Array.isArray(directions?.[index]?.sourceNames) ? directions[index].sourceNames.filter(Boolean) : [],
     rationale: String(directions?.[index]?.rationale || "").trim().slice(0, 160),
   }));
-  const invalid = normalized.find((trend) => !trend.label || trend.queries.length !== 5);
-  if (invalid) throw new Error(`视觉方向“${invalid.label || "未命名"}”没有得到5组有效且不重复的英文搜索词，请重新生成搜索词后再采集`);
+  const invalid = normalized.find((trend) => !trend.label || trend.styleKeywords.length < 4 || trend.queries.length !== 2);
+  if (invalid) throw new Error(`视觉方向“${invalid.label || "未命名"}”没有得到至少4个风格关键词和2组有效搜索词，请重新生成后再采集`);
   return normalized;
+}
+
+async function loadDirectionReferenceImages(task, directions) {
+  const directionSampleIds = directions.flatMap((direction) => [...new Set(Array.isArray(direction.sampleIds) ? direction.sampleIds : [])]);
+  if (!directionSampleIds.length) return [];
+  const response = await api(`/api/research/tasks/${task.id}/candidates`);
+  if (!response.ok) return [];
+  const { candidates = [] } = await response.json();
+  const candidateById = new Map(candidates
+    .filter((candidate) => candidate.source === "xiaohongshu_visual")
+    .map((candidate) => [candidate.id, candidate]));
+  const references = [];
+  for (const direction of directions) {
+    const sampleIds = [...new Set(Array.isArray(direction.sampleIds) ? direction.sampleIds : [])];
+    for (const sampleId of sampleIds) {
+      const candidate = candidateById.get(sampleId);
+      if (!candidate?.screenshotKey) throw new Error(`视觉方向「${direction.label || "未命名"}」的案例图「${sampleId}」不可用，无法综合该方向的全部案例提取风格词`);
+      const imageResponse = await fetch(`${dashboardUrl}/api/research/tasks/${task.id}/candidates/${encodeURIComponent(candidate.id)}/screenshot`).catch(() => null);
+      if (!imageResponse?.ok) throw new Error(`视觉方向「${direction.label || "未命名"}」的案例图读取失败：${candidate.title || sampleId}`);
+      const bytes = Buffer.from(await imageResponse.arrayBuffer());
+      if (!bytes.length) throw new Error(`视觉方向「${direction.label || "未命名"}」的案例图内容为空：${candidate.title || sampleId}`);
+      references.push({
+        directionLabel: direction.label,
+        title: candidate.title,
+        visualFeatures: Array.isArray(candidate.keywords) ? candidate.keywords.slice(1, 7) : [],
+        mimeType: imageResponse.headers.get("content-type") || "image/png",
+        imageBase64: bytes.toString("base64"),
+      });
+    }
+  }
+  if (references.length !== directionSampleIds.length) {
+    throw new Error(`案例图读取数量不完整：方向绑定 ${directionSampleIds.length} 张，成功读取 ${references.length} 张`);
+  }
+  return references;
+}
+
+async function persistXiaohongshuVisualReferences(task, directions) {
+  const candidateResponse = await api(`/api/research/tasks/${task.id}/candidates`);
+  const { candidates = [] } = await candidateResponse.json();
+  const candidatesById = new Map(candidates
+    .filter((candidate) => candidate.source === "xiaohongshu_visual")
+    .map((candidate) => [candidate.id, candidate]));
+  const saved = new Set();
+  let count = 0;
+  for (const direction of directions) {
+    for (const candidateId of Array.isArray(direction.sampleIds) ? direction.sampleIds : []) {
+      const candidate = candidatesById.get(candidateId);
+      const key = `${direction.label}:${candidateId}`;
+      if (!candidate || saved.has(key)) continue;
+      saved.add(key);
+      const imageResponse = await fetch(`${dashboardUrl}/api/research/tasks/${task.id}/candidates/${encodeURIComponent(candidate.id)}/screenshot`);
+      if (!imageResponse.ok) continue;
+      const screenshot = Buffer.from(await imageResponse.arrayBuffer());
+      if (!screenshot.length) continue;
+      const screenshotMimeType = imageResponse.headers.get("content-type") || "image/png";
+      const saveResponse = await api(`/api/research/tasks/${task.id}/visual-samples`, {
+        method: "POST",
+        body: JSON.stringify({
+          platform: "xiaohongshu",
+          projectTitle: candidate.title,
+          projectUrl: candidate.url,
+          author: candidate.author,
+          publishedAt: candidate.publishedAt,
+          trendLabel: direction.label,
+          visualFeatures: Array.isArray(candidate.keywords) ? candidate.keywords.slice(1, 7) : [],
+          analysisReason: candidate.excerpt || "来自小红书竞品详情页的视觉案例。",
+          selectionReason: direction.rationale || "由该视觉方向关联的小红书竞品案例。",
+          relevanceScore: candidate.relevance || 0,
+          screenshotMimeType,
+          screenshotBase64: screenshot.toString("base64"),
+        }),
+      });
+      if (saveResponse.ok) count += 1;
+    }
+  }
+  return count;
 }
 
 async function readSources(context, sources) {
@@ -2237,7 +2347,7 @@ async function collectVisualCards(page, platform) {
 }
 
 async function waitForVisualDetail(page, platform) {
-  const settleMs = platform === "pinterest" ? 5000 : 4000;
+  const settleMs = 2500;
   const contentTimeoutMs = platform === "pinterest" ? 15000 : 12000;
   await page.waitForTimeout(settleMs);
   return page.waitForFunction((site) => {
@@ -2258,15 +2368,16 @@ async function collectVisualPlatform(context, task, platform, queries, agent, ac
   const evaluated = [];
   let browsed = 0;
   let reviewed = 0;
-  const maxReviewsPerTrend = Math.max(visualDetailsPerTrend, Math.ceil(visualDetailsPerPlatform / Math.max(1, queries.length)));
-  const detailTarget = visualDetailsPerPlatform;
+  const detailTarget = queries.reduce((total, trend) => total + trend.queries.length * visualDetailsPerKeyword, 0);
   try {
     for (let queryIndex = 0; queryIndex < queries.length; queryIndex += 1) {
       const candidateTrend = queries[queryIndex];
-      const baseTerms = candidateTrend.queries || [candidateTrend.query];
-      const searchTerms = baseTerms;
+      const searchTerms = candidateTrend.queries;
       let trendReviewed = 0;
+      const maxReviewsPerTrend = searchTerms.length * visualDetailsPerKeyword;
       for (const query of searchTerms) {
+      if (trendReviewed >= maxReviewsPerTrend || reviewed >= detailTarget) break;
+      let keywordReviewed = 0;
       const url = visualPlatformSpecs[platform].search(query);
       activity.sourceProgress[platform] = {
         phase: "searching", progress: Math.round((queryIndex / queries.length) * 100),
@@ -2279,13 +2390,14 @@ async function collectVisualPlatform(context, task, platform, queries, agent, ac
       });
       await updateTask(task.id, "running", activity);
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
-      await page.waitForTimeout(platform === "pinterest" ? 3500 : 2500);
+      await page.waitForTimeout(2500);
       const cards = await collectVisualCards(page, platform);
       browsed += cards.length;
       activity.sourceProgress[platform].browsed = browsed;
       for (let cardIndex = 0; cardIndex < cards.length; cardIndex += 1) {
         const card = cards[cardIndex];
-        if (trendReviewed >= maxReviewsPerTrend || reviewed >= visualDetailsPerPlatform || seen.has(card.url)) continue;
+        if (keywordReviewed >= visualDetailsPerKeyword || trendReviewed >= maxReviewsPerTrend || reviewed >= detailTarget) break;
+        if (seen.has(card.url)) continue;
         seen.add(card.url);
         activity.sourceProgress[platform] = {
           ...activity.sourceProgress[platform],
@@ -2342,6 +2454,7 @@ async function collectVisualPlatform(context, task, platform, queries, agent, ac
         }
         reviewed += 1;
         trendReviewed += 1;
+        keywordReviewed += 1;
         activity.sourceProgress[platform].reviewed = reviewed;
         const bodyText = await page.locator("body").innerText({ timeout: 5000 }).catch(() => card.text);
         const detailTitle = await page.locator("h1").first().innerText().catch(() => card.title);
@@ -2367,13 +2480,13 @@ async function collectVisualPlatform(context, task, platform, queries, agent, ac
         const analysis = await agent.analyzeVisualSample({
           screenshot, platform, title: detailTitle || card.title, query,
           directionLabel: candidateTrend.label,
-          directionDescription: candidateTrend.rationale,
+          directionDescription: [candidateTrend.rationale, candidateTrend.styleKeywords?.length ? `竞品风格关键词：${candidateTrend.styleKeywords.join(", ")}` : ""].filter(Boolean).join("；"),
         })
           .catch((error) => {
             console.warn(`${platform}视觉样本分析失败：${error.message}`);
             return null;
           });
-        if (analysis?.useful) {
+        if (Number(analysis?.confidence || 0) >= 4 && Number(analysis?.styleMatchScore || 0) >= 6) {
           const date = bodyText.match(/20\d{2}[-./年]\d{1,2}(?:[-./月]\d{1,2})?/)?.[0] || null;
           const engagement = metric(bodyText.match(/([\d.万]+)\s*(?:赞|likes?|appreciations?|saves?)/i)?.[1]);
           const mapped = candidateTrend;
@@ -2387,6 +2500,8 @@ async function collectVisualPlatform(context, task, platform, queries, agent, ac
             publishedAt: date,
             trendLabel: mapped?.label || analysis.trendLabel,
             visualFeatures: Array.isArray(analysis.visualFeatures) ? analysis.visualFeatures : [],
+            assetType: analysis.assetType,
+            designCaseConfidence: Number(analysis.confidence || 0),
             engagement,
             authorityTags: mapped?.reports || [],
             gameFit: 0,
@@ -2398,6 +2513,15 @@ async function collectVisualPlatform(context, task, platform, queries, agent, ac
           });
           activity.agentSummaryCalls = agent.summaryCalls;
           activity.sourceProgress[platform].eligible = evaluated.length;
+        } else {
+          appendCollectionLog(activity, platform, {
+            type: "skipped", query,
+            reason: !analysis ? "visual_asset_analysis_failed"
+              : Number(analysis.confidence || 0) < 4 ? `design_case_score_below_threshold_${analysis.assetType || "unclear"}`
+                : "visual_style_score_below_threshold",
+            title: detailTitle || card.title, url: card.url, stage: "visual_asset_screening",
+            detail: String(analysis?.reason || "未能确认这是符合方向的视觉设计案例。").slice(0, 400),
+          });
         }
         await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 }).catch(() => {});
         await page.waitForTimeout(platform === "pinterest" ? 1200 : 900);
@@ -2491,12 +2615,12 @@ async function collectXiaohongshuVisual(page, task, agent, activity) {
     if (panelScreenshots.length && agent?.enabled && agent.remainingCalls > 0) {
       try {
         const recommendationEvidence = discoveryEvidence.flatMap((item) => item.rightPanelRecommendations || [])
-          .filter((item) => item.fromRecommendationCard && item.name)
+          .filter((item) => item.name && (item.fromRecommendationCard || item.fromRecommendationEntry))
           .map((item) => `${item.name}${item.context ? `：${item.context}` : ""}`)
-          .join("\n").slice(0, 4000);
+          .join("\n").slice(0, 8000);
         const result = await agent.extractVisualCompetitors({
           screenshots: panelScreenshots,
-          panelText: recommendationEvidence,
+          panelText: [panelText, recommendationEvidence ? `DOM 提取候选：\n${recommendationEvidence}` : ""].filter(Boolean).join("\n\n"),
           query: discoveryQueries.join(" / "),
           projectContext: task.project?.answers?.game?.[0] || task.project?.customValues?.game || "",
         });
@@ -2508,12 +2632,15 @@ async function collectXiaohongshuVisual(page, task, agent, activity) {
       }
     }
     const extractedCompetitors = [
-      // Only accept DOM candidates tied to a recommendation card (the parser
-      // anchors these rows to their recommendation badge), never arbitrary
-      // blue links or colon-delimited prose from the full AI panel.
+      // Accept entries that match the observed AI-panel structure (blue name
+      // followed by a colon and description), as well as legacy recommendation cards.
       ...discoveryEvidence.flatMap((item) => item.rightPanelRecommendations || [])
-        .filter((item) => item.name && item.fromRecommendationCard)
-        .map((item) => ({ name: item.name, reason: item.context || "来自右侧推荐卡片标题", source: "推荐卡片" })),
+        .filter((item) => item.name && (item.fromRecommendationCard || item.fromRecommendationEntry))
+        .map((item) => ({
+          name: item.name,
+          reason: item.context || "来自右侧推荐面板名称条目",
+          source: item.fromRecommendationEntry ? "名称与介绍条目" : "推荐卡片",
+        })),
       ...visionCandidates.map((item) => ({ ...item, source: "截图识别" })),
     ];
     const nonCompetitorLabels = /^(核心竞品盘点|划定对标范围|竞品盘点|推荐理由|分析重点|三层拆解法|游戏类|工具类|核心玩法|表层|中层|深层|点点(?:\s*ai)?|问点点|查看详情|更多|展开|收起)$/i;
@@ -2603,6 +2730,14 @@ async function collectXiaohongshuVisual(page, task, agent, activity) {
           if (imageHashes.has(imageHash)) continue;
           const analysis = await agent.analyzeVisualSample({ screenshot, platform: "xiaohongshu", title: candidate.title, query }).catch(() => null);
           imageHashes.add(imageHash);
+          if (Number(analysis?.confidence || 0) < 4) {
+            appendCollectionLog(activity, "xiaohongshuVisual", {
+              type: "skipped", query, reason: analysis ? `visual_asset_rejected_${analysis.assetType || "unclear"}` : "visual_asset_analysis_failed",
+              title: candidate.title, url: candidate.url, stage: "visual_asset_screening",
+              detail: String(analysis?.reason || "未能确认这是符合方向的视觉设计案例。").slice(0, 400),
+            });
+            continue;
+          }
           const sourceCandidateId = String(candidate.id || crypto.randomUUID()).replace(`${task.id}:`, "");
           const visualCandidateId = `${task.id}:visual-${sourceCandidateId}`;
           const visualCandidate = {
@@ -2620,6 +2755,8 @@ async function collectXiaohongshuVisual(page, task, agent, activity) {
             id: visualCandidate.id, title: candidate.title, url: candidate.url,
             competitor: competitor.name,
             trendLabel: analysis?.trendLabel || "待归类", visualFeatures: Array.isArray(analysis?.visualFeatures) ? analysis.visualFeatures : [],
+            assetType: analysis.assetType,
+            designCaseConfidence: Number(analysis.confidence || 0),
             reason: analysis?.reason || "已保留清晰且不重复的竞品截图，等待视觉归类。",
           });
           competitorSaved += 1;
@@ -2969,6 +3106,23 @@ async function collectBrandStoreCases(context, task, activity) {
 async function processTask(context, task) {
   const pages = context.pages();
   const page = pages.find((item) => item.url().includes("xiaohongshu.com")) || await context.newPage();
+  let cancellationCheckRunning = false;
+  let cancellationRequested = false;
+  const cancellationMonitor = setInterval(async () => {
+    if (cancellationCheckRunning) return;
+    cancellationCheckRunning = true;
+    try {
+      const response = await api(`/api/research/tasks/${task.id}`);
+      if (response.ok) {
+        const latestTask = (await response.json()).task;
+        if (latestTask?.status === "cancelled" || (latestTask?.status === "awaiting_visual_confirmation" && latestTask?.activity?.pauseRequested)) {
+          cancellationRequested = true;
+          await page.close().catch(() => {});
+        }
+      }
+    } catch { /* A temporary status read failure should not stop the worker. */ }
+    finally { cancellationCheckRunning = false; }
+  }, 2500);
   const queries = buildQueries(task.project);
   const projectDirections = task.project?.visualResearchPath === "existing" && Array.isArray(task.project?.visualDirections)
     ? task.project.visualDirections.map((item) => typeof item === "string" ? { label: item } : item)
@@ -2982,16 +3136,17 @@ async function processTask(context, task) {
   const confirmedCompetitors = task.activity?.visualCompetitorsConfirmed && Array.isArray(task.activity?.visualCompetitors)
     ? task.activity.visualCompetitors : null;
   const visualOnly = task.project?.researchMode === "visual";
+  const useOfficialTrendResearch = visualOnly && task.project?.visualResearchPath !== "existing" && task.project?.includeOfficialTrends !== false;
   const selectedFeedbackPlatforms = new Set(Array.isArray(task.project?.feedbackPlatforms) && task.project.feedbackPlatforms.length
     ? task.project.feedbackPlatforms : gameplayPlatformSpecs.map((spec) => spec.id));
   const activity = confirmedDirections || confirmedCompetitors || task.activity?.ignoredPlatforms?.length ? { ...task.activity, sourceProgress: { ...(task.activity.sourceProgress || {}) } } : {
     phase: "starting", queryIndex: 0, queryTotal: queries.length,
-    browsedCount: 0, matchedCount: 0, detailCount: 0, message: visualOnly ? "正在准备视觉研究" : "正在准备所选平台的用户反馈研究",
+    browsedCount: 0, matchedCount: 0, detailCount: 0, message: visualOnly ? "正在准备竞品视觉研究" : "正在准备所选平台的用户反馈研究",
     visualOnly,
     sourceProgress: visualOnly
       ? {
           xiaohongshuVisual: { phase: "queued", progress: 0, queryIndex: 0, queryTotal: 4, browsed: 0, saved: 0 },
-          officialTrends: { phase: "queued", progress: 0 },
+          officialTrends: { phase: useOfficialTrendResearch ? "queued" : "skipped", progress: useOfficialTrendResearch ? 0 : 100 },
         }
       : {
           xiaohongshu: { phase: selectedFeedbackPlatforms.has("xiaohongshu") ? "queued" : "skipped", progress: selectedFeedbackPlatforms.has("xiaohongshu") ? 0 : 100, queryIndex: 0, queryTotal: queries.length, browsed: 0, saved: 0 },
@@ -3033,6 +3188,7 @@ async function processTask(context, task) {
         const collectIndependently = async (platformId, label, collect) => {
           try { return await collect(); }
           catch (error) {
+            if (error?.code === "TASK_CANCELLED") throw error;
             if (error instanceof RateLimitedError) throw error;
             const message = String(error?.message || error);
             platformErrors.push(`${label}：${message}`);
@@ -3074,34 +3230,61 @@ async function processTask(context, task) {
       if (!visualSamples) return;
       if (!visualSamples.length) throw new Error("未采集到可用竞品详情截图，无法生成没有证据的视觉方向");
       const trendAgent = createResearchBrowserAgent();
-      Object.assign(activity, { phase: "official_trend_reading", message: "正在读取官方趋势并与竞品视觉特征交叉比较" });
-      activity.sourceProgress.officialTrends = { phase: "reading", progress: 30 };
-      await updateTask(task.id, "running", activity);
-      const currentOfficialSources = await readSources(context, officialTrendSources);
-      if (!currentOfficialSources.length) throw new Error("三个官方趋势平台均无法读取，无法形成可追溯的视觉方向");
-      activity.sourceProgress.officialTrends = { phase: "comparing", progress: 75 };
-      const trendSelection = await trendAgent.selectVisualTrends({
-        projectContext: task.project, officialSources: currentOfficialSources, xhsVisualSamples: visualSamples,
+      Object.assign(activity, {
+        phase: useOfficialTrendResearch ? "official_trend_reading" : "competitor_visual_direction_generation",
+        message: useOfficialTrendResearch ? "正在独立整理官方趋势；视觉方向仍仅根据竞品案例生成" : "正在根据小红书竞品案例归纳视觉方向",
       });
+      activity.sourceProgress.officialTrends = useOfficialTrendResearch
+        ? { phase: "reading", progress: 20 }
+        : { phase: "skipped", progress: 100 };
+      await updateTask(task.id, "running", activity);
+      const [trendSelection, currentOfficialSources] = await Promise.all([
+        trendAgent.selectCompetitorVisualDirections({ projectContext: task.project, xhsVisualSamples: visualSamples }),
+        useOfficialTrendResearch ? readSources(context, officialTrendSources) : Promise.resolve([]),
+      ]);
       if (!trendSelection?.trends || trendSelection.trends.length !== 4) throw new Error("未能形成4个可确认的视觉方向");
       activity.visualDirections = trendSelection.trends.map((trend, index) => {
         const linkedSampleIds = Array.isArray(trend.sampleIds)
           ? trend.sampleIds.filter((id) => visualSamples.some((sample) => sample.id === id)).slice(0, 4)
           : [];
-        // A visual-direction card must always show one or more screenshots.
-        // When the model does not explicitly link one, use a collected detail
-        // screenshot as the minimum evidence rather than rendering an empty card.
+        if (!linkedSampleIds.length) throw new Error(`视觉方向「${trend.label || index + 1}」没有关联通过筛选的小红书视觉案例，请补充案例后重试`);
         return {
           label: String(trend.label || "").trim(),
-          sourceNames: Array.isArray(trend.sourceNames) ? trend.sourceNames : [],
           rationale: String(trend.rationale || "").trim(),
-          sampleIds: linkedSampleIds.length ? linkedSampleIds : [visualSamples[index % visualSamples.length].id],
+          sampleIds: linkedSampleIds,
         };
       });
-      activity.officialTrendSources = currentOfficialSources.map(({ name, url }) => ({ name, url }));
-      activity.sourceProgress.officialTrends = { phase: "completed", progress: 100 };
+      if (useOfficialTrendResearch) {
+        if (!currentOfficialSources.length) throw new Error("已选择官方趋势调研，但 Pinterest、Canva 与 Adobe 趋势来源均无法读取");
+        activity.sourceProgress.officialTrends = { phase: "analyzing", progress: 70 };
+        await updateTask(task.id, "running", activity);
+        const officialTrendReport = await trendAgent.analyzeOfficialTrends({ projectContext: task.project, officialSources: currentOfficialSources });
+        const sourceByName = new Map(currentOfficialSources.map((source) => [source.name, source]));
+        activity.officialTrendReport = {
+          sources: (Array.isArray(officialTrendReport?.sources) ? officialTrendReport.sources : [])
+            .map((item) => {
+              const source = sourceByName.get(item.name);
+              return source ? {
+                name: item.name,
+                url: source.url,
+                summary: String(item.summary || "").trim(),
+                trends: Array.isArray(item.trends) ? item.trends.map((trend) => String(trend).trim()).filter(Boolean).slice(0, 5) : [],
+              } : null;
+            })
+            .filter((item) => item && item.summary && item.trends.length),
+        };
+        if (!activity.officialTrendReport.sources.length) throw new Error("官方来源已读取，但未能形成有来源依据的独立趋势摘要");
+        activity.officialTrendSources = currentOfficialSources.map(({ name, url }) => ({ name, url }));
+        activity.sourceProgress.officialTrends = { phase: "completed", progress: 100, saved: activity.officialTrendReport.sources.length };
+      } else {
+        delete activity.officialTrendReport;
+        delete activity.officialTrendSources;
+      }
       Object.assign(activity, {
-        phase: "awaiting_visual_confirmation", message: "4个视觉方向已形成，等待确认后再收集 Behance 与 Pinterest",
+        phase: "awaiting_visual_confirmation",
+        message: useOfficialTrendResearch
+          ? "竞品视觉方向与官方趋势已分别整理，等待确认视觉方向后采集参考图"
+          : "已根据竞品案例形成4个视觉方向，等待确认后采集参考图",
         agentRecoveryCalls: xhsAgent.recoveryCalls,
         agentSummaryCalls: xhsAgent.summaryCalls + trendAgent.summaryCalls,
       });
@@ -3110,18 +3293,30 @@ async function processTask(context, task) {
     }
 
     await api(`/api/research/tasks/${task.id}/visual-samples?all=1`, { method: "DELETE" });
+    const xiaohongshuVisualCount = await persistXiaohongshuVisualReferences(task, confirmedDirections);
+    if (activity.sourceProgress?.xiaohongshuVisual) {
+      activity.sourceProgress.xiaohongshuVisual = {
+        ...activity.sourceProgress.xiaohongshuVisual,
+        saved: xiaohongshuVisualCount,
+      };
+    }
     const termAgent = createResearchBrowserAgent();
     Object.assign(activity, { phase: "generating_visual_terms", message: "正在为已确认方向生成短视觉搜索词" });
     await updateTask(task.id, "running", activity);
-    const termSelection = await termAgent.generateVisualSearchTerms({ directions: confirmedDirections });
+    const directionReferenceImages = await loadDirectionReferenceImages(task, confirmedDirections).catch((error) => {
+      console.warn(`读取竞品方向参考图用于关键词提取失败：${error.message}`);
+      return [];
+    });
+    const termSelection = await termAgent.generateVisualSearchTerms({ directions: confirmedDirections, referenceImages: directionReferenceImages });
     const visualQueries = buildVisualQueries(termSelection, confirmedDirections);
-    activity.visualTrendQueries = visualQueries.map(({ label, queries: searchTerms, reports: sourceNames, rationale }) => ({ label, searchTerms, sourceNames, rationale }));
+    activity.visualTrendQueries = visualQueries.map(({ label, styleKeywords, queries: searchTerms, reports: sourceNames, rationale }) => ({ label, styleKeywords, searchTerms, sourceNames, rationale }));
     const visualPlatforms = visualPlatformsFor(task.project);
     for (const platform of visualPlatforms) activity.sourceProgress[platform] = { phase: "queued", progress: 0, queryIndex: 0, queryTotal: visualQueries.length, browsed: 0, reviewed: 0, saved: 0 };
     activity.visualPlatforms = visualPlatforms;
     activity.message = `${visualPlatforms.join("、")} 正在同步进入详情页采集`;
     await updateTask(task.id, "running", activity);
-    const visualAgentBudget = visualQueries.length * visualDetailsPerTrend + 8;
+    const visualDetailsPerPlatform = visualQueries.reduce((total, trend) => total + trend.queries.length * visualDetailsPerKeyword, 0);
+    const visualAgentBudget = visualDetailsPerPlatform + 8;
     const visualAgents = Object.fromEntries(visualPlatforms.map((platform) => [platform, createResearchBrowserAgent({ maxCalls: visualAgentBudget })]));
     const visualResults = await Promise.allSettled(visualPlatforms.map((platform) => collectVisualPlatform(context, task, platform, visualQueries, visualAgents[platform], activity)));
     visualResults.forEach((result, index) => {
@@ -3148,10 +3343,13 @@ async function processTask(context, task) {
         saved: selectedSamples.filter((sample) => sample.platform === platform).length,
       };
     }
-    const visualCounts = Object.fromEntries(visualPlatforms.map((platform) => [platform, selectedSamples.filter((sample) => sample.platform === platform).length]));
+    const visualCounts = {
+      ...(xiaohongshuVisualCount ? { xiaohongshu: xiaohongshuVisualCount } : {}),
+      ...Object.fromEntries(visualPlatforms.map((platform) => [platform, selectedSamples.filter((sample) => sample.platform === platform).length])),
+    };
     const degraded = incompletePlatforms.length > 0 || incompleteTrends.length > 0;
     const degradationNotes = [
-      incompletePlatforms.length ? `${incompletePlatforms.join("、")} 未浏览满40个详情页` : "",
+      incompletePlatforms.length ? `${incompletePlatforms.join("、")} 未浏览满每个方向40个详情页` : "",
       incompleteTrends.length ? `${incompleteTrends.map((trend) => trend.label).join("、")} 未达到10张参考图` : "",
     ].filter(Boolean);
     Object.assign(activity, {
@@ -3159,14 +3357,15 @@ async function processTask(context, task) {
       degraded,
       degradationReason: degradationNotes.join("；"),
       agentSummaryCalls: Number(activity.agentSummaryCalls || 0) + termAgent.summaryCalls + Object.values(visualAgents).reduce((sum, agent) => sum + agent.summaryCalls, 0),
-      visualSampleCount: selectedSamples.length,
+      visualSampleCount: selectedSamples.length + xiaohongshuVisualCount,
       visualSourceCounts: visualCounts,
       message: degraded
-        ? `已降级完成4个视觉方向，共 ${selectedSamples.length} 个高相关详情样本；${degradationNotes.join("；")}`
-        : `已完成4个视觉方向，共 ${selectedSamples.length} 个高相关详情样本`,
+        ? `已降级完成视觉采集，共 ${selectedSamples.length + xiaohongshuVisualCount} 个参考样本；${degradationNotes.join("；")}`
+        : `已完成视觉采集，共 ${selectedSamples.length + xiaohongshuVisualCount} 个参考样本`,
     });
     await updateTask(task.id, "completed", activity);
   } catch (error) {
+    if (cancellationRequested || error?.code === "TASK_CANCELLED") return;
     if (error instanceof LoginRequiredError) {
       const blockedSource = gameplayPlatformSpecs.find((spec) => spec.name === error.platform)?.id || "xiaohongshu";
       await updateTask(task.id, "needs_login", { ...activity, phase: "needs_login", loginRequiredPlatforms: [error.platform || "小红书"], message: error.message }, {
@@ -3189,6 +3388,8 @@ async function processTask(context, task) {
     await updateTask(task.id, "failed", { ...activity, phase: "failed", message: error.message }, {
       error: error.message,
     });
+  } finally {
+    clearInterval(cancellationMonitor);
   }
 }
 

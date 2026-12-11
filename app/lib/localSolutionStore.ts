@@ -15,9 +15,11 @@ export type DesignPoint = {
 
 export type SolutionPackage = {
   projectId?: string;
+  boundReviewId?: string;
   projectName: string;
   solutionName: string;
-  version: string;
+  version?: string;
+  designAt?: string;
   sourceLink: string;
   fileName: string;
   importedAt: string;
@@ -72,6 +74,26 @@ export function readSolutionForProject(projectId: string): SolutionPackage | nul
 export function saveSolution(value: SolutionPackage) {
   window.localStorage.setItem(solutionKey, JSON.stringify(value));
   if (value.projectId) window.localStorage.setItem(`${solutionKey}-${value.projectId}`, JSON.stringify(value));
+}
+
+export function deleteSolutionForProject(projectId: string) {
+  if (!projectId) return;
+  const projectSolution = readSolutionForProject(projectId);
+  window.localStorage.removeItem(`${solutionKey}-${projectId}`);
+  try {
+    const current = JSON.parse(window.localStorage.getItem(solutionKey) || "null") as SolutionPackage | null;
+    if (current?.projectId === projectId || (!current?.projectId && current?.projectName === projectSolution?.projectName)) window.localStorage.removeItem(solutionKey);
+  } catch { /* Keep unrelated or unreadable global solution data. */ }
+}
+
+export function deleteSolutionForReview(projectId: string, reviewId: string) {
+  if (!projectId || !reviewId) return;
+  const projectSolution = readSolutionForProject(projectId);
+  if (projectSolution?.boundReviewId === reviewId) window.localStorage.removeItem(`${solutionKey}-${projectId}`);
+  try {
+    const current = JSON.parse(window.localStorage.getItem(solutionKey) || "null") as SolutionPackage | null;
+    if (current?.boundReviewId === reviewId) window.localStorage.removeItem(solutionKey);
+  } catch { /* Keep unrelated or unreadable global solution data. */ }
 }
 
 export function readRetrospective(): Retrospective | null {

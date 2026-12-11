@@ -13,19 +13,27 @@ export type SavedProject = {
 };
 
 const storageKey = "design-lab-saved-projects";
-const legacyProjectCleanupKey = "design-lab-joy-travel-project-removed";
+declare const __LOCAL_PROJECT_RECOVERY__: SavedProject | null;
+
+export function restoreLocalProject() {
+  if (typeof __LOCAL_PROJECT_RECOVERY__ === "undefined" || !__LOCAL_PROJECT_RECOVERY__) return;
+  if (!["localhost", "127.0.0.1"].includes(window.location.hostname)) return;
+
+  const project = __LOCAL_PROJECT_RECOVERY__;
+  const recoveryKey = `design-lab-project-restored:${project.id}`;
+  if (window.localStorage.getItem(recoveryKey)) return;
+
+  const projects = readSavedProjects();
+  if (!projects.some((saved) => saved.id === project.id || saved.name === project.name)) {
+    window.localStorage.setItem(storageKey, JSON.stringify([project, ...projects]));
+  }
+  window.localStorage.setItem(recoveryKey, "1");
+}
 
 export function readSavedProjects(): SavedProject[] {
   try {
     const value = JSON.parse(window.localStorage.getItem(storageKey) || "[]");
-    const projects = Array.isArray(value) ? value as SavedProject[] : [];
-    if (window.localStorage.getItem(legacyProjectCleanupKey) !== "1") {
-      const remaining = projects.filter((project) => project.name !== "JOY游记");
-      window.localStorage.setItem(storageKey, JSON.stringify(remaining));
-      window.localStorage.setItem(legacyProjectCleanupKey, "1");
-      return remaining;
-    }
-    return projects;
+    return Array.isArray(value) ? value as SavedProject[] : [];
   } catch {
     return [];
   }
@@ -61,6 +69,7 @@ export function renameSavedProject(id: string, name: string) {
 }
 
 export function deleteSavedProject(id: string) {
+  window.dispatchEvent(new CustomEvent("design-lab-project-deleted", { detail: { projectId: id } }));
   const projects = readSavedProjects();
   window.localStorage.setItem(storageKey, JSON.stringify(projects.filter((project) => project.id !== id)));
   if (window.localStorage.getItem("design-lab-current-project-id") === id) {

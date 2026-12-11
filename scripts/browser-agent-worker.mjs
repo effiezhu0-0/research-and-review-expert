@@ -1270,7 +1270,7 @@ async function api(path, options = {}) {
 }
 
 async function heartbeat(taskId, activity, extra = {}) {
-  await api(`/api/research/tasks/${taskId}`, {
+  const response = await api(`/api/research/tasks/${taskId}`, {
     method: "PATCH",
     body: JSON.stringify({
       status: "running",
@@ -1278,6 +1278,11 @@ async function heartbeat(taskId, activity, extra = {}) {
       ...extra,
     }),
   });
+  if (response.status === 409) {
+    const error = new Error("研究任务已停止");
+    error.code = "TASK_CANCELLED";
+    throw error;
+  }
 }
 
 async function saveEvidence(taskId, evidence) {
@@ -1285,6 +1290,11 @@ async function saveEvidence(taskId, evidence) {
     method: "POST",
     body: JSON.stringify({ evidence: [evidence] }),
   });
+  if (response.status === 409) {
+    const error = new Error("研究任务已停止");
+    error.code = "TASK_CANCELLED";
+    throw error;
+  }
   if (!response.ok) throw new Error(`证据保存失败：${response.status}`);
 }
 
@@ -1388,6 +1398,20 @@ async function collectDetail(cdp, tab, task, candidate, query, searchUrl, activi
 
 async function processTask(cdp, task) {
   const tab = await createTab(cdp);
+  let cancellationCheckRunning = false;
+  let cancellationRequested = false;
+  const cancellationMonitor = setInterval(async () => {
+    if (cancellationCheckRunning) return;
+    cancellationCheckRunning = true;
+    try {
+      const response = await api(`/api/research/tasks/${task.id}`);
+      if (response.ok && (await response.json()).task?.status === "cancelled") {
+        cancellationRequested = true;
+        await cdp.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => {});
+      }
+    } catch { /* A temporary status read failure should not stop the worker. */ }
+    finally { cancellationCheckRunning = false; }
+  }, 2500);
   const queries = buildResearchQueries(task.project);
   const visited = new Set();
   const searchedQueries = new Set();
@@ -1542,6 +1566,7 @@ async function processTask(cdp, task) {
     });
     console.log(`[${task.id}] 完成，已保存 ${activity.detailCount} 条证据`);
   } catch (error) {
+    if (cancellationRequested || error?.code === "TASK_CANCELLED") return;
     const message = error instanceof Error ? error.message : String(error);
     const needsLogin = error instanceof LoginRequiredError;
     await api(`/api/research/tasks/${task.id}`, {
@@ -1561,6 +1586,7 @@ async function processTask(cdp, task) {
     });
     console.error(`[${task.id}] ${message}`);
   } finally {
+    clearInterval(cancellationMonitor);
     await cdp.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => {});
   }
 }
