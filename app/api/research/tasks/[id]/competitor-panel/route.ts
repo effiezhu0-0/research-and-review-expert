@@ -1,7 +1,9 @@
+import { taskAccess } from "../../../taskAccess";
 import { researchEnv } from "../../../store";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const body = await request.json().catch(() => ({})) as { screenshotsBase64?: string[] };
   const screenshots = Array.isArray(body.screenshotsBase64) ? body.screenshotsBase64.slice(0, 5) : [];
   const bucket = researchEnv().EVIDENCE;
@@ -26,6 +28,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const index = Math.max(0, Math.min(4, Number(new URL(request.url).searchParams.get("index") || 0)));
   const object = await researchEnv().EVIDENCE?.get(`research/${id}/competitor-panel-${index}.jpg`);
   if (!object) return new Response("Panel screenshot not found", { status: 404 });

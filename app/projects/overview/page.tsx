@@ -1,5 +1,6 @@
 "use client";
 
+import OfficialTrendSource, { type OfficialTrendSourceData } from "../../components/OfficialTrendSource";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import DashboardSidebar from "../../components/DashboardSidebar";
@@ -9,15 +10,17 @@ import { readSavedProjects, saveCurrentProject, SavedProject } from "../../lib/s
 import { deleteSolutionForProject, deleteSolutionForReview, readSolutionForProject, solutionReviewStorageKey, SolutionPackage } from "../../lib/localSolutionStore";
 import { deleteSolutionImages, deleteSolutionImagesForReview, readSolutionImagesForReview, StoredSolutionImage } from "../../lib/solutionImageStore";
 import { personalIdentityHeaders } from "../../lib/personalIdentity";
+import { downloadProject } from "../../lib/exportProject";
 import { downloadVisualMoodboard } from "../../lib/exportVisualMoodboard";
 
-type Candidate = { id: string; taskId?: string; source?: string; title: string; url?: string; author?: string; publishedAt?: string; capturedAt?: string; excerpt?: string; screenshotKey?: string; mediaKeys?: string[]; valuableComments?: string[] };
-type Evidence = { id: string; taskId?: string; sourceLabel?: string; title: string; originalText: string; author?: string; publishedAt?: string; url?: string; observableFact?: string; designInterpretation?: string; projectImplication?: string; screenshotKey?: string };
-type VisualSample = { id: string; taskId?: string; platform: string; projectTitle: string; projectUrl: string; imageUrl?: string; screenshotKey?: string; author?: string; publishedAt?: string; capturedAt?: string; trendLabel: string; visualFeatures?: string[]; analysisReason?: string; referenceType?: string; relevanceScore?: number };
-type OfficialTrendReport = { sources: Array<{ name: string; url?: string; summary: string; trends: string[] }> };
+export type Candidate = { id: string; taskId?: string; source?: string; title: string; url?: string; author?: string; publishedAt?: string; capturedAt?: string; excerpt?: string; screenshotKey?: string; mediaKeys?: string[]; valuableComments?: string[] };
+export type Evidence = { id: string; taskId?: string; sourceLabel?: string; title: string; originalText: string; author?: string; publishedAt?: string; url?: string; observableFact?: string; designInterpretation?: string; projectImplication?: string; screenshotKey?: string };
+export type VisualSample = { id: string; taskId?: string; platform: string; projectTitle: string; projectUrl: string; imageUrl?: string; screenshotKey?: string; author?: string; publishedAt?: string; capturedAt?: string; trendLabel: string; visualFeatures?: string[]; analysisReason?: string; referenceType?: string; relevanceScore?: number };
+type OfficialTrendReport = { sources: OfficialTrendSourceData[] };
 type ProjectResearchTask = { id: string; createdAt?: string; mode?: string; directions: string[]; officialTrendReport?: OfficialTrendReport | null };
-type StrategyResult = { summary?: string; opportunities?: Array<{ title: string; detail: string; metric: string }>; strategies?: Array<{ title: string; action: string; metric: string; risk?: string }>; directions?: Array<{ title: string; summary: string; flow?: string[]; points?: string[]; test?: string }> };
-type OverviewReviewSession = { id: string; createdAt: string; savedAt?: string | null; solution?: SolutionPackage; settings?: { focus?: string; selectedLenses?: string[] }; initialOpinions?: Record<string, string>; messages?: Array<{ role: string; content: string; kind?: string }>; summary?: Record<string, { title?: string; detail?: string }>; solutionReview?: { overallScore?: number; summary?: string; reviews?: Array<{ id: string; criteria?: Array<{ name: string; score: number; reason?: string; conclusion?: string }> }> }; scores?: Array<{ name: string; score: number; reason?: string }> };
+export type StrategyResult = { summary?: string; opportunities?: Array<{ title: string; detail: string; metric: string }>; strategies?: Array<{ title: string; action: string; metric: string; risk?: string }>; directions?: Array<{ title: string; summary: string; flow?: string[]; points?: string[]; test?: string }> };
+const strategySections = [["opportunities", "设计机会"], ["strategies", "建议策略"], ["directions", "设计方向"]] as const;
+export type OverviewReviewSession = { id: string; createdAt: string; savedAt?: string | null; solution?: SolutionPackage; settings?: { focus?: string; selectedLenses?: string[] }; initialOpinions?: Record<string, string>; messages?: Array<{ role: string; content: string; kind?: string }>; summary?: Record<string, { title?: string; detail?: string }>; solutionReview?: { overallScore?: number; summary?: string; reviews?: Array<{ id: string; criteria?: Array<{ name: string; score: number; reason?: string; conclusion?: string }> }> }; scores?: Array<{ name: string; score: number; reason?: string }> };
 
 function ReviewSolutionPreview({ reviewId, fallbackName, onOpen }: { reviewId: string; fallbackName: string; onOpen: (image: StoredSolutionImage) => void }) {
   const [images, setImages] = useState<StoredSolutionImage[]>([]);
@@ -92,16 +95,7 @@ function EmptyTab({ children, action }: { children: string; action?: { label: st
   return <div className="project-overview-empty"><NightingaleIcon name="file" size={24} /><strong>这里还没有内容</strong><span>{children}</span>{action && <button className="project-overview-action project-overview-action-primary" type="button" onClick={action.onClick}>{action.label}{action.icon && <NightingaleIcon className="project-overview-action-icon" name="arrowRight" size={16} />}</button>}</div>;
 }
 
-function conciseCopy(value: string, limit = 90) {
-  const compact = value.replace(/\s+/g, " ").trim();
-  return compact.length > limit ? `${compact.slice(0, limit)}…` : compact;
-}
 
-function conciseSummary(value: string) {
-  const compact = value.replace(/\s+/g, " ").trim();
-  const sentences = compact.match(/[^。！？!?；;]+[。！？!?；;]?/g)?.filter((sentence) => sentence.trim()) || [];
-  return sentences.length ? conciseCopy(sentences[0].trim(), 90) : conciseCopy(compact, 90);
-}
 
 export default function ProjectOverviewPage() {
   const [project, setProject] = useState<SavedProject | null>(null);
@@ -112,10 +106,18 @@ export default function ProjectOverviewPage() {
   const [managingVisuals, setManagingVisuals] = useState(false);
   const [selectedVisualIds, setSelectedVisualIds] = useState<string[]>([]);
   const [deletingVisuals, setDeletingVisuals] = useState(false);
+  const [selectedOfficialKeys, setSelectedOfficialKeys] = useState<string[]>([]);
   const [researchTasks, setResearchTasks] = useState<ProjectResearchTask[]>([]);
+  const [exportingProject, setExportingProject] = useState(false);
+  const [projectExportNotice, setProjectExportNotice] = useState("");
   const [exportingVisuals, setExportingVisuals] = useState(false);
   const [visualExportNotice, setVisualExportNotice] = useState("");
   const [strategy, setStrategy] = useState<StrategyResult | null>(null);
+  const [strategyRecord, setStrategyRecord] = useState<{ taskId: string; updatedAt: string } | null>(null);
+  const [managingStrategy, setManagingStrategy] = useState(false);
+  const [selectedStrategyItems, setSelectedStrategyItems] = useState<string[]>([]);
+  const [deletingStrategy, setDeletingStrategy] = useState(false);
+  const [strategyManageError, setStrategyManageError] = useState("");
   const [solution, setSolution] = useState<SolutionPackage | null>(null);
   const [review, setReview] = useState<Record<string, unknown> | null>(null);
   const [selectedReviewId, setSelectedReviewId] = useState("");
@@ -180,18 +182,48 @@ export default function ProjectOverviewPage() {
           strategyResponse?.ok ? strategyResponse.json() : null,
           visualResponse?.ok ? visualResponse.json() : null,
         ]);
-        return { candidates: candidateData?.candidates || [], evidence: evidenceData?.evidence || [], strategy: strategyData?.strategy || null, samples: visualData?.samples || [] };
+        return { taskId, updatedAt: strategyData?.updatedAt, candidates: candidateData?.candidates || [], evidence: evidenceData?.evidence || [], strategy: strategyData?.strategy || null, samples: visualData?.samples || [] };
       }));
       if (stopped) return;
       setCandidates(results.flatMap((result) => result.candidates));
       setEvidence(results.flatMap((result) => result.evidence));
-      setStrategy(results.find((result) => result.strategy)?.strategy || null);
+      const savedStrategy = results.find((result) => result.strategy);
+      setStrategy(savedStrategy?.strategy || null);
+      setStrategyRecord(savedStrategy ? { taskId: savedStrategy.taskId, updatedAt: savedStrategy.updatedAt } : null);
       setVisualSamples(results.flatMap((result) => result.samples));
       setLoading(false);
     };
     void load();
     return () => { stopped = true; };
   }, []);
+
+  const strategyItems = strategySections.flatMap(([key, label]) =>
+    (strategy?.[key] || []).map((item, index) => ({ id: `${key}:${index}`, label, title: item.title }))
+  );
+
+  const deleteStrategyItems = async () => {
+    if (!strategyRecord || !selectedStrategyItems.length || deletingStrategy) return;
+    if (!window.confirm(`删除选中的 ${selectedStrategyItems.length} 条内容？`)) return;
+    setDeletingStrategy(true);
+    setStrategyManageError("");
+    try {
+      const response = await fetch(`/api/research/tasks/${encodeURIComponent(strategyRecord.taskId)}/strategies`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", ...personalIdentityHeaders() },
+        body: JSON.stringify({ updatedAt: strategyRecord.updatedAt, items: selectedStrategyItems }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "删除失败，请重试。");
+      setStrategy(data.strategy);
+      setStrategyRecord({ ...strategyRecord, updatedAt: data.updatedAt });
+      setSelectedStrategyItems([]);
+      if (strategyItems.length === selectedStrategyItems.length) setManagingStrategy(false);
+    } catch (error) {
+      setStrategyManageError(error instanceof Error ? error.message : "删除失败，请重试。");
+    } finally {
+      setDeletingStrategy(false);
+    }
+  };
 
   const draft = project?.project || {};
   const briefValues = Object.entries(answerLabels).flatMap(([key, label]) => {
@@ -230,20 +262,43 @@ export default function ProjectOverviewPage() {
     }
   };
   const toggleSelectAllCandidates = () => setSelectedCandidateIds(selectedCandidateIds.length === candidatesWithFeedback.length ? [] : candidatesWithFeedback.map((item) => item.id));
+  const officialKeys = researchTasks.filter((task) => task.mode === "visual").flatMap((task) =>
+    (task.officialTrendReport?.sources || []).map((source) => JSON.stringify([task.id, source.name])));
+  const selectedVisualCount = selectedVisualIds.length + selectedOfficialKeys.length;
+  const allVisualsSelected = selectedVisualCount > 0 && selectedVisualCount === visualSamples.length + officialKeys.length;
+  const toggleAllVisuals = () => {
+    setSelectedVisualIds(allVisualsSelected ? [] : visualSamples.map((sample) => sample.id));
+    setSelectedOfficialKeys(allVisualsSelected ? [] : officialKeys);
+  };
   const deleteVisualSamples = async () => {
-    if (!selectedVisualIds.length || deletingVisuals || !project) return;
+    if (!selectedVisualCount || deletingVisuals || !project) return;
     setDeletingVisuals(true);
+    setVisualExportNotice("");
     try {
-      const selected = visualSamples.filter((sample) => selectedVisualIds.includes(sample.id));
-      const responses = await Promise.all(selected.map((sample) => {
+      const operations = visualSamples.filter((sample) => selectedVisualIds.includes(sample.id)).map(async (sample) => {
         const taskId = sample.taskId || project.taskId;
-        return fetch(`/api/research/tasks/${encodeURIComponent(taskId)}/visual-samples?sampleId=${encodeURIComponent(sample.id)}`, { method: "DELETE" });
-      }));
-      if (responses.some((response) => !response.ok)) throw new Error("部分视觉参考删除失败，请重试。");
-      setVisualSamples((current) => current.filter((sample) => !selectedVisualIds.includes(sample.id)));
-      setSelectedVisualIds([]);
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : "删除视觉参考失败，请稍后重试。");
+        const response = await fetch(`/api/research/tasks/${encodeURIComponent(taskId)}/visual-samples?sampleId=${encodeURIComponent(sample.id)}`, { method: "DELETE" });
+        if (!response.ok) throw new Error("视觉参考删除失败");
+        setVisualSamples((items) => items.filter((item) => item.id !== sample.id));
+        setSelectedVisualIds((ids) => ids.filter((id) => id !== sample.id));
+      });
+      const officialOperations = researchTasks.filter((task) => task.mode === "visual").map(async (task) => {
+        const names = (task.officialTrendReport?.sources || []).filter((source) =>
+          selectedOfficialKeys.includes(JSON.stringify([task.id, source.name]))).map((source) => source.name);
+        if (!names.length) return;
+        const response = await fetch(`/api/research/tasks/${encodeURIComponent(task.id)}/official-trends`, {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ names, expectedReport: task.officialTrendReport }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "官方趋势删除失败");
+        setResearchTasks((tasks) => tasks.map((item) => item.id === task.id ? { ...item, officialTrendReport: data.report } : item));
+        setSelectedOfficialKeys((keys) => keys.filter((key) => !names.some((name) => key === JSON.stringify([task.id, name]))));
+      });
+      const results = await Promise.allSettled([...operations, ...officialOperations]);
+      const failures = results.filter((result) => result.status === "rejected");
+      if (failures.length) setVisualExportNotice(`部分内容删除失败，已保留失败项的选择，请重试。${failures[0].reason?.message || ""}`);
     } finally {
       setDeletingVisuals(false);
     }
@@ -340,11 +395,28 @@ export default function ProjectOverviewPage() {
     }
   };
 
+  const exportProject = async () => {
+    if (exportingProject || loading) return;
+    setExportingProject(true);
+    setProjectExportNotice("");
+    try {
+      const notice = await downloadProject(project, briefValues);
+      setProjectExportNotice(notice || "项目已导出");
+    } catch (error) {
+      setProjectExportNotice(error instanceof Error ? error.message : "导出失败，请稍后重试");
+    } finally {
+      setExportingProject(false);
+    }
+  };
+
   return <>
   <main className="app-shell project-overview-page">
     <DashboardSidebar active="project" />
     <section className="workspace">
-      <header className="topbar"><div className="crumb"><a href="/">全部项目</a><b>/</b><strong>{project.name}</strong></div></header>
+      <header className="topbar"><div className="crumb"><a href="/">全部项目</a><b>/</b><strong>{project.name}</strong></div><div className="project-export-actions">
+        {projectExportNotice && <span role="status">{projectExportNotice}</span>}
+        <button className="project-overview-action project-overview-action-secondary" type="button" disabled={loading || exportingProject} onClick={() => void exportProject()}>{exportingProject ? "正在导出…" : "导出项目"}</button>
+      </div></header>
       <div className="project-overview-content">
         <section className={`project-overview-hero ${editing ? "is-editing" : ""}`}>
           {!editing ? <>
@@ -365,37 +437,51 @@ export default function ProjectOverviewPage() {
         {tab === "用户反馈" && <div className="project-overview-panel"><div className="project-overview-section-heading"><div><small>USER FEEDBACK</small><h2>用户反馈与研究案例</h2></div><div className="project-overview-feedback-actions"><span>{candidatesWithFeedback.length + evidence.length} 条记录</span>{!loading && (candidatesWithFeedback.length || evidence.length) > 0 && <button className="project-overview-action project-overview-action-secondary" type="button" onClick={() => openResearch("play")}>再次采集</button>}{candidatesWithFeedback.length > 0 && (!managingFeedback ? <button className="project-overview-bulk-manage" type="button" aria-label="编辑反馈记录" title="编辑" onClick={() => setManagingFeedback(true)}><NightingaleIcon name="edit" size={20} /></button> : <><button type="button" onClick={toggleSelectAllCandidates}>{selectedCandidateIds.length === candidatesWithFeedback.length ? "取消全选" : "全选帖子"}</button><button type="button" disabled={!selectedCandidateIds.length || deletingCandidates} onClick={() => void deleteCandidates(selectedCandidateIds)}>{deletingCandidates ? "删除中…" : `删除所选${selectedCandidateIds.length ? `（${selectedCandidateIds.length}）` : ""}`}</button><button type="button" onClick={() => { setManagingFeedback(false); setSelectedCandidateIds([]); }}>完成</button></>)}</div></div>{loading ? <EmptyTab>正在读取项目已有的反馈和案例。</EmptyTab> : candidatesWithFeedback.length || evidence.length ? <div className="project-overview-card-grid">
           {candidatesWithFeedback.map((item) => <article className={`project-overview-evidence-card${(item.screenshotKey || item.mediaKeys?.length) ? " has-screenshot" : ""}${managingFeedback && selectedCandidateIds.includes(item.id) ? " is-selected" : ""}`} key={item.id}>
             {(item.screenshotKey || item.mediaKeys?.length) && <img src={item.mediaKeys?.length ? `/api/research/tasks/${item.taskId || project.taskId}/candidates/${item.id}/media/0` : `/api/research/tasks/${item.taskId || project.taskId}/candidates/${item.id}/screenshot`} alt="案例截图" loading="lazy" />}
-            {managingFeedback && <button type="button" className="project-overview-select-candidate" aria-label={selectedCandidateIds.includes(item.id) ? "取消选择" : "选择帖子"} aria-pressed={selectedCandidateIds.includes(item.id)} onClick={() => toggleCandidateSelection(item.id)}>{selectedCandidateIds.includes(item.id) && <NightingaleIcon name="check" size={16} />}</button>}
+            {managingFeedback && <button type="button" className="project-overview-select-candidate" aria-label={selectedCandidateIds.includes(item.id) ? "取消选择" : "选择帖子"} aria-pressed={selectedCandidateIds.includes(item.id)} onClick={() => toggleCandidateSelection(item.id)}>{selectedCandidateIds.includes(item.id) && <NightingaleIcon name="check" size={12} />}</button>}
             <button type="button" className="project-overview-delete-candidate" aria-label="删除帖子" title="删除帖子" disabled={deletingCandidates} onClick={() => void deleteCandidates([item.id])}><img src="/icons/delete-regular.svg" alt="" /></button>
             <div className="project-overview-candidate-copy">
               <div className="project-overview-candidate-meta"><small>{sourceLabel(item.source)} · {item.publishedAt || item.capturedAt?.slice(0, 10) || "日期未记录"}</small>{item.url && <a href={item.url} target="_blank" rel="noreferrer">查看来源 <NightingaleIcon name="arrowUpRight" size={14} /></a>}</div>
-              {item.title ? <h3>{item.title}</h3> : null}<p>{conciseSummary(item.excerpt || "暂无正文摘要。")}</p>
-              {item.valuableComments?.slice(0, 2).map((comment) => <blockquote key={comment}>{conciseCopy(comment, 72)}</blockquote>)}
+              {item.title ? <h3>{item.title}</h3> : null}<p>{item.excerpt || "摘要暂未生成。"}</p>
             </div>
           </article>)}
           {evidence.map((item) => <article className="project-overview-evidence-card text-evidence" key={item.id}><div><small>{item.sourceLabel || "用户反馈"} · {item.publishedAt || "日期未记录"}</small><h3>{item.title}</h3><blockquote>{item.originalText}</blockquote>{item.observableFact && <p><b>观察到：</b>{item.observableFact}</p>}{item.designInterpretation && <p><b>设计启发：</b>{item.designInterpretation}</p>}</div>{item.url && <a href={item.url} target="_blank" rel="noreferrer">查看来源 <NightingaleIcon name="arrowUpRight" size={14} /></a>}</article>)}
         </div> : <EmptyTab action={{ label: "开始用户研究", icon: true, onClick: () => openResearch("play") }}>开始用户调研并保存案例后，这里会集中展示帖子、评论和用户之声。</EmptyTab>}</div>}
 
-        {tab === "设计策略与方向" && <div className="project-overview-panel project-overview-strategy-panel"><div className="project-overview-section-heading"><div><small>STRATEGY & DIRECTIONS</small><h2>设计策略与方向</h2></div>{strategy && <button className="project-overview-action project-overview-action-secondary" type="button" onClick={() => { window.sessionStorage.setItem("design-lab-generate-strategy", "force"); window.location.href = "/projects/strategy"; }}>再次分析</button>}</div>{strategy ? <>
+        {tab === "设计策略与方向" && <div className="project-overview-panel project-overview-strategy-panel"><div className="project-overview-section-heading"><div><small>STRATEGY & DIRECTIONS</small><h2>设计策略与方向</h2></div><div className="project-overview-section-actions">{!managingStrategy && !loading && (strategy || candidatesWithFeedback.length > 0 || evidence.length > 0) && <button className="project-overview-action project-overview-action-secondary" type="button" onClick={() => { window.sessionStorage.setItem("design-lab-generate-strategy", "library"); window.location.href = "/projects/strategy"; }}>{strategy ? "再次分析" : "生成策略"}</button>}
+          {managingStrategy ? <>
+            <button className="project-overview-action project-overview-action-secondary" type="button" disabled={deletingStrategy} onClick={() => setSelectedStrategyItems(selectedStrategyItems.length === strategyItems.length ? [] : strategyItems.map((item) => item.id))}>{selectedStrategyItems.length === strategyItems.length ? "取消全选" : "全选"}</button>
+            <button className="project-overview-action project-overview-action-secondary" type="button" disabled={!selectedStrategyItems.length || deletingStrategy} onClick={() => void deleteStrategyItems()}>{deletingStrategy ? "删除中…" : `删除所选（${selectedStrategyItems.length}）`}</button>
+            <button className="project-overview-action project-overview-action-primary" type="button" disabled={deletingStrategy} onClick={() => { setManagingStrategy(false); setSelectedStrategyItems([]); setStrategyManageError(""); }}>完成</button>
+          </> : strategyItems.length > 0 && <button className="project-overview-bulk-manage" type="button" aria-label="编辑设计策略与方向" title="编辑" onClick={() => setManagingStrategy(true)}><NightingaleIcon name="edit" size={20} /></button>}
+          </div></div>
+          {strategyManageError && <p role="alert">{strategyManageError}</p>}
+          {managingStrategy ? <div className="project-overview-review-record-list">{strategyItems.map((item) => (
+            <label className="project-overview-review-record-option" key={item.id}>
+              <input type="checkbox" disabled={deletingStrategy} checked={selectedStrategyItems.includes(item.id)} onChange={() => setSelectedStrategyItems((items) => items.includes(item.id) ? items.filter((id) => id !== item.id) : [...items, item.id])} />
+              <span><strong>{item.title}</strong><small>{item.label}</small></span>
+            </label>
+          ))}</div> : strategy ? <>
           {strategy.summary && <div className="project-overview-summary-block"><span>研究结论</span><p className="project-overview-summary">{strategy.summary}</p></div>}
-          {!!strategy.opportunities?.length && <section className="project-overview-subsection"><div className="project-overview-subsection-heading"><span>01</span><h3>设计机会</h3></div><div className="project-overview-opportunities">{strategy.opportunities.map((item, index) => <article className="project-overview-opportunity-card" key={`${item.title}-${index}`}><div className="project-overview-card-index">机会 {String(index + 1).padStart(2, "0")}</div><h4>{item.title}</h4><p>{item.detail}</p><div className="project-overview-opportunity-metric"><small>互动体验指标</small><span>{item.metric}</span></div></article>)}</div></section>}
-          {!!strategy.strategies?.length && <section className="project-overview-subsection"><div className="project-overview-subsection-heading"><span>02</span><h3>建议策略</h3></div><div className="project-overview-strategy-grid">{strategy.strategies.map((item, index) => <article className="project-overview-strategy-card" key={`${item.title}-${index}`}><div className="project-overview-card-index">策略 {String(index + 1).padStart(2, "0")}</div><h4>{item.title}</h4><p>{item.action}</p><div className="project-overview-strategy-meta"><div><small>互动体验指标</small><span>{item.metric}</span></div></div></article>)}</div></section>}
+          {!!strategy.opportunities?.length && <section className="project-overview-subsection"><div className="project-overview-subsection-heading"><span>01</span><h3>设计机会</h3></div><div className="project-overview-opportunities">{strategy.opportunities.map((item, index) => <article className="project-overview-opportunity-card" key={`${item.title}-${index}`}><div className="project-overview-card-index">机会 {String(index + 1).padStart(2, "0")}</div><h4>{item.title}</h4><p>{item.detail}</p><div className="project-overview-opportunity-metric"><small>指标</small><span>{item.metric}</span></div></article>)}</div></section>}
+          {!!strategy.strategies?.length && <section className="project-overview-subsection"><div className="project-overview-subsection-heading"><span>02</span><h3>建议策略</h3></div><div className="project-overview-strategy-grid">{strategy.strategies.map((item, index) => <article className="project-overview-strategy-card" key={`${item.title}-${index}`}><div className="project-overview-card-index">策略 {String(index + 1).padStart(2, "0")}</div><h4>{item.title}</h4><p>{item.action}</p><div className="project-overview-strategy-meta"><div><small>指标</small><span>{item.metric}</span></div></div></article>)}</div></section>}
           {!!strategy.directions?.length && <section className="project-overview-subsection"><div className="project-overview-subsection-heading"><span>03</span><h3>设计方向</h3></div><div className="project-overview-direction-grid">{strategy.directions.map((item, index) => <article className="direction-card" key={`${item.title}-${index}`}><div className="direction-top"><span>设计方向 {String(index + 1).padStart(2, "0")}</span></div><div className="direction-module direction-overview"><h3>{item.title}</h3><p>{item.summary}</p></div>{!!item.flow?.length && <div className="direction-module direction-flow-wrap"><small>用户流程</small><ol className="direction-flow">{item.flow.map((step, stepIndex) => <li key={`${step}-${stepIndex}`}><i>{stepIndex + 1}</i><span>{step}</span></li>)}</ol></div>}{!!item.points?.length && <div className="direction-module direction-points-wrap"><small>设计要点</small><ul className="direction-points">{item.points.map((point) => <li key={point}>{point}</li>)}</ul></div>}{item.test && <footer className="direction-module direction-monitoring"><small>设计验证与上线观察</small><p>{item.test}</p></footer>}</article>)}</div></section>}
         </> : loading ? <EmptyTab>正在读取项目的策略与设计方向。</EmptyTab> : <EmptyTab action={{ label: "开始研究", icon: true, onClick: () => openResearch("play") }}>完成调研并生成设计策略后，这里会显示策略依据和初步方向。</EmptyTab>}</div>}
 
         {tab === "视觉参考" && <div className="project-overview-panel">
-          <div className="project-overview-section-heading"><div><small>VISUAL REFERENCES</small><h2>视觉参考</h2></div><div className="project-overview-section-actions"><span>{visualSamples.length} 张参考</span>{visualSamples.length > 0 && (managingVisuals ? <><button className="project-overview-action project-overview-action-secondary" type="button" onClick={() => setSelectedVisualIds(selectedVisualIds.length === visualSamples.length ? [] : visualSamples.map((sample) => sample.id))}>{selectedVisualIds.length === visualSamples.length ? "取消全选" : "全选"}</button><button className="project-overview-action project-overview-action-secondary" type="button" disabled={!selectedVisualIds.length || deletingVisuals} onClick={() => void deleteVisualSamples()}>{deletingVisuals ? "删除中…" : `删除所选${selectedVisualIds.length ? `（${selectedVisualIds.length}）` : ""}`}</button><button className="project-overview-action project-overview-action-primary" type="button" onClick={() => { setManagingVisuals(false); setSelectedVisualIds([]); }}>完成</button></> : <><button className="project-overview-action project-overview-action-secondary" type="button" onClick={() => openResearch("visual")}>再次采集</button><button className="project-overview-action project-overview-action-primary" type="button" disabled={exportingVisuals} onClick={() => void exportVisualReferences()}>{exportingVisuals ? "正在导出…" : "导出 HTML"}</button><button className="project-overview-bulk-manage" type="button" aria-label="编辑视觉参考" title="编辑" onClick={() => setManagingVisuals(true)}><NightingaleIcon name="edit" size={20} /></button></>)}</div></div>
+          <div className="project-overview-section-heading"><div><small>VISUAL REFERENCES</small><h2>视觉参考</h2></div><div className="project-overview-section-actions"><span>{visualSamples.length} 张参考</span>{(visualSamples.length > 0 || officialKeys.length > 0) && (managingVisuals ? <><button className="project-overview-action project-overview-action-secondary" type="button" disabled={deletingVisuals} onClick={toggleAllVisuals}>{allVisualsSelected ? "取消全选" : "全选"}</button><button className="project-overview-action project-overview-action-secondary" type="button" disabled={!selectedVisualCount || deletingVisuals} onClick={() => void deleteVisualSamples()}>{deletingVisuals ? "删除中…" : `删除所选${selectedVisualCount ? `（${selectedVisualCount}）` : ""}`}</button><button className="project-overview-action project-overview-action-primary" type="button" disabled={deletingVisuals} onClick={() => { setManagingVisuals(false); setSelectedVisualIds([]); setSelectedOfficialKeys([]); }}>完成</button></> : <><button className="project-overview-action project-overview-action-secondary" type="button" onClick={() => openResearch("visual")}>再次采集</button><button className="project-overview-action project-overview-action-primary" type="button" disabled={exportingVisuals} onClick={() => void exportVisualReferences()}>{exportingVisuals ? "正在导出…" : "导出 HTML"}</button><button className="project-overview-bulk-manage" type="button" aria-label="编辑视觉参考" title="编辑" onClick={() => setManagingVisuals(true)}><NightingaleIcon name="edit" size={20} /></button></>)}</div></div>
           {researchTasks.filter((task) => task.mode === "visual" && task.officialTrendReport?.sources?.length).map((task) => <section className="project-overview-official-trends" key={`${task.id}:official-trends`}>
             <header><div><small>OFFICIAL TREND RESEARCH{task.createdAt ? ` · ${new Date(task.createdAt).toLocaleDateString("zh-CN")}` : ""}</small><h3>官方趋势调研</h3></div><p>独立呈现，不参与竞品视觉方向归纳。</p></header>
-            <div className="project-overview-official-trend-grid">{task.officialTrendReport?.sources.map((source) => <article key={source.name}>
-              <div><strong>{source.name}</strong>{source.url && <a href={source.url} target="_blank" rel="noreferrer">查看来源 <NightingaleIcon name="arrowUpRight" size={14} /></a>}</div>
-              <p>{source.summary}</p><ul>{source.trends.map((trend) => <li key={trend}>{trend}</li>)}</ul>
-            </article>)}</div>
+            <div className="project-overview-official-trend-grid">{task.officialTrendReport?.sources.map((source) => {
+              const key = JSON.stringify([task.id, source.name]);
+              return <OfficialTrendSource key={source.name} source={source} disabled={deletingVisuals}
+                selected={managingVisuals && selectedOfficialKeys.includes(key)}
+                onSelect={managingVisuals ? () => setSelectedOfficialKeys((keys) => keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key]) : undefined} />;
+            })}</div>
           </section>)}
           {visualSamples.length ? <div className="project-overview-visual-directions">{visualDirectionGroups.map((group, index) => <section className="project-overview-visual-direction" key={group.key}>
             <header><div><small>视觉方向 {String(index + 1).padStart(2, "0")}</small><h3>{group.label}</h3></div><span>{group.samples.length} 张参考</span></header>
             <div className="project-overview-visual-grid">{group.samples.map((sample) => <article className={managingVisuals && selectedVisualIds.includes(sample.id) ? "is-selected" : ""} key={sample.id}>
-              {managingVisuals && <label className="project-overview-visual-select" aria-label={`选择参考图：${sample.projectTitle}`}><input type="checkbox" checked={selectedVisualIds.includes(sample.id)} onChange={() => toggleVisualSelection(sample.id)} /></label>}
+              {managingVisuals && <label className="project-overview-visual-select" aria-label={`选择参考图：${sample.projectTitle}`}><input type="checkbox" disabled={deletingVisuals} checked={selectedVisualIds.includes(sample.id)} onChange={() => toggleVisualSelection(sample.id)} /></label>}
               <a href={sample.projectUrl} target="_blank" rel="noreferrer" className="project-overview-visual-image">{sample.screenshotKey || sample.imageUrl ? <img src={`/api/research/tasks/${sample.taskId || group.taskId}/visual-samples/${sample.id}/image`} alt={sample.projectTitle} loading="lazy" /> : <span>暂无图片预览</span>}</a>
               <div><small className="project-overview-visual-meta"><PlatformLogo platform={visualPlatformKey(sample.platform)} />{formatVisualDate(sample.publishedAt) && <time>{formatVisualDate(sample.publishedAt)}</time>}</small><h4>{sample.projectTitle}</h4>{summarizeVisualDescription(sample) && <p>{summarizeVisualDescription(sample)}</p>}{sample.author && <span>来源：{sample.author}</span>}</div>
             </article>)}</div>

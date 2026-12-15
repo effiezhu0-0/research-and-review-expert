@@ -25,7 +25,7 @@ export function restoreLocalProject() {
 
   const projects = readSavedProjects();
   if (!projects.some((saved) => saved.id === project.id || saved.name === project.name)) {
-    window.localStorage.setItem(storageKey, JSON.stringify([project, ...projects]));
+    window.localStorage.setItem(storageKey, JSON.stringify([...projects, project]));
   }
   window.localStorage.setItem(recoveryKey, "1");
 }
@@ -45,8 +45,14 @@ export function saveCurrentProject(project: SavedProject) {
     || existing.find((item) => item.taskId === project.taskId || item.taskIds?.includes(project.taskId));
   const manualStage = previous?.manualStage;
   const taskIds = [...new Set([...(previous?.taskIds || []), previous?.taskId, ...(project.taskIds || []), project.taskId].filter((id): id is string => Boolean(id)))];
-  const projects = existing.filter((item) => item.id !== project.id && item.taskId !== project.taskId && !item.taskIds?.includes(project.taskId));
-  window.localStorage.setItem(storageKey, JSON.stringify([{ ...previous, ...project, taskIds, ...(manualStage ? { stage: manualStage, manualStage } : {}) }, ...projects]));
+  const saved = { ...previous, ...project, taskIds, ...(manualStage ? { stage: manualStage, manualStage } : {}) };
+  const projects = existing.flatMap((item) => {
+    if (item === previous) return [saved];
+    if (item.id === project.id || item.taskId === project.taskId || item.taskIds?.includes(project.taskId)) return [];
+    return [item];
+  });
+  if (!previous) projects.push(saved);
+  window.localStorage.setItem(storageKey, JSON.stringify(projects));
 }
 
 export function updateProjectStage(id: string, stage: string) {

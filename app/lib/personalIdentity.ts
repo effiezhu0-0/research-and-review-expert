@@ -6,6 +6,7 @@ export function personalIdentityHeaders(): Record<string, string> {
     id = `device:${crypto.randomUUID()}`;
     window.localStorage.setItem(deviceIdKey, id);
   }
+  document.cookie = `design_lab_device=${id}; Path=/; SameSite=Lax; Max-Age=31536000`;
   return {
     "x-design-lab-device-id": id,
   };

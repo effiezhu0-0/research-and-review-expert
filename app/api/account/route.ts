@@ -1,6 +1,5 @@
-import { getChatGPTUser } from "../../chatgpt-auth";
-
-export async function GET() {
-  const user = await getChatGPTUser();
-  return Response.json({ displayName: user?.displayName || "当前使用者" });
+import { researchOwner } from "../research/identity";
+export async function GET(request:Request) {
+  try{const owner=await researchOwner(request);return Response.json({displayName:owner.name,id:owner.id},{headers:{"Cache-Control":"no-store"}});}
+  catch{return Response.json({displayName:"未登录"},{status:401});}
 }

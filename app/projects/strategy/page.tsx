@@ -6,7 +6,7 @@ import FlowProgress from "../../components/FlowProgress";
 import ProjectRequirementSummary from "../../components/ProjectRequirementSummary";
 import ProjectTopbar from "../../components/ProjectTopbar";
 import { personalAgentHeaders } from "../../lib/personalAgentConfig";
-import { saveCurrentProject } from "../../lib/savedProjects";
+import { readSavedProjects, saveCurrentProject } from "../../lib/savedProjects";
 
 type Opportunity = { title: string; detail: string; metric: string; evidenceCandidateIds: string[] };
 type Strategy = { title: string; action: string; metric: string; evidenceCandidateIds: string[]; evidenceQuotes: string[]; risk: string };
@@ -89,11 +89,14 @@ export default function StrategyPage() {
       return;
     }
     const generationMode = window.sessionStorage.getItem("design-lab-generate-strategy");
+    const projectId = window.localStorage.getItem("design-lab-current-project-id");
+    const project = readSavedProjects().find((item) => item.id === projectId);
+    const libraryTaskIds = generationMode === "library" ? project?.taskIds || [taskId] : undefined;
     const strategyRequest = generationMode
       ? fetch(`/api/research/tasks/${taskId}/strategies`, {
           method: "POST",
           headers: { "content-type": "application/json", ...personalAgentHeaders() },
-          body: JSON.stringify({ force: generationMode === "force" }),
+          body: JSON.stringify({ force: generationMode === "force" || generationMode === "library", libraryTaskIds }),
         })
       : fetch(`/api/research/tasks/${taskId}/strategies`, { cache: "no-store" });
     strategyRequest
@@ -130,13 +133,13 @@ export default function StrategyPage() {
             <h1>从证据到可执行的设计方向。</h1>
             <span>{result?.summary || "根据已选案例与用户反馈，交叉提炼设计机会、策略动作和验证方向。"}</span>
           </div>
-          {warning && <div className="strategy-warning"><strong>已使用本地证据归纳</strong><span>{warning}。当前结果可继续编辑；恢复网络后可重新生成 Agent 版本。</span></div>}
+          {warning && <div className="strategy-warning"><strong>已使用本地证据归纳</strong><span>{warning}。当前结果可继续编辑；解决上面的错误后，可重新生成 Agent 版本。</span></div>}
 
           {loading && <div className="strategy-generation-progress"><strong>Agent 正在生成设计策略与方向</strong><span>正在提炼所选案例、用户反馈与项目目标，请稍候。</span><i><b style={{ width: `${strategyProgress}%` }} /></i></div>}
           {!loading && error && <div className="evidence-empty"><strong>暂时没有可展示的策略</strong><span>{error}</span></div>}
           {result && <>
             <section className="strategy-evidence-summary">
-              <div><small>策略依据</small><strong>{sourceCount} 个案例</strong><span>来自当前任务中人工选定的研究案例</span></div>
+              <div><small>策略依据</small><strong>{sourceCount} 个案例</strong><span>来自用户研究案例与反馈</span></div>
               <div><small>用户证据</small><strong>{result.strategies.reduce((count, item) => count + item.evidenceQuotes.length, 0)} 条引用</strong><span>保留评论原意，用于支持或质疑策略</span></div>
               <div><small>策略产出</small><strong>{result.strategies.length} 条策略</strong><span>每条包含行动、指标、风险与证据</span></div>
             </section>

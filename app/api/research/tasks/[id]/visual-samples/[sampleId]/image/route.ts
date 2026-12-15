@@ -1,8 +1,10 @@
+import { taskAccess } from "../../../../../taskAccess";
 import { ensureResearchSchema, researchEnv } from "../../../../../store";
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string; sampleId: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string; sampleId: string }> }) {
   await ensureResearchSchema();
   const { id, sampleId } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const { DB, EVIDENCE } = researchEnv();
   const row = await DB.prepare(
     "SELECT screenshot_key, image_url, platform FROM research_visual_samples WHERE task_id = ? AND id = ?"

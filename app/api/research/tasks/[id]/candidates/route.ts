@@ -1,3 +1,4 @@
+import { taskAccess } from "../../../taskAccess";
 import { ensureResearchSchema, isResearchTaskCancelled, researchEnv } from "../../../store";
 import { candidatesAreDuplicates, canonicalVoiceDetailUrl, hasVoiceFeedbackId, normalizedText, uniqueCandidates } from "../../../candidate-dedupe";
 
@@ -50,9 +51,10 @@ async function backfillScreenshotHashes(
   }));
 }
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const result = await researchEnv().DB.prepare(
     "SELECT * FROM research_candidates WHERE task_id = ? ORDER BY CASE source WHEN 'xiaohongshu' THEN 0 WHEN 'weibo' THEN 1 WHEN 'voice_of_user' THEN 2 ELSE 3 END, captured_at DESC, relevance DESC"
   ).bind(id).all<Record<string, unknown>>();
@@ -72,6 +74,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (!await taskAccess(request, taskId)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   if (await isResearchTaskCancelled(taskId)) return Response.json({ error: "Task cancelled" }, { status: 409 });
   const body = await request.json();
   const items = Array.isArray(body.candidates) ? body.candidates : [];
@@ -160,8 +163,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (!await taskAccess(request, taskId)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const body = await request.json();
   if (!body.candidateId) return Response.json({ error: "candidateId is required" }, { status: 400 });
+  const summary = body.summary;
+  if (summary !== undefined && (typeof summary?.title !== "string" || !summary.title.trim()
+    || summary.title.length > 120 || typeof summary.text !== "string" || !summary.text.trim() || summary.text.length > 180)) {
+    return Response.json({ error: "请提供有效的概括标题和简短摘要" }, { status: 400 });
+  }
   const selected = body.selected === undefined ? null : Number(Boolean(body.selected));
   const excluded = body.excluded === undefined ? null : Number(Boolean(body.excluded));
   const { DB } = researchEnv();
@@ -172,15 +181,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const group = rows.filter((row) => row.id === target.id || candidatesAreDuplicates(target, row));
   await Promise.all(group.map((row) => DB.prepare(
     `UPDATE research_candidates
-     SET selected = COALESCE(?, selected), excluded = COALESCE(?, excluded)
+     SET selected = COALESCE(?, selected), excluded = COALESCE(?, excluded),
+         identity_text = CASE WHEN ? = 1 AND identity_text = '' THEN excerpt ELSE identity_text END,
+         title = COALESCE(?, title), excerpt = COALESCE(?, excerpt)
      WHERE id = ? AND task_id = ?`
-  ).bind(selected, excluded, row.id, taskId).run()));
+  ).bind(selected, excluded, summary ? 1 : 0, summary?.title?.trim() ?? null, summary?.text?.trim() ?? null, row.id, taskId).run()));
   return Response.json({ id: body.candidateId, selected, excluded });
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (!await taskAccess(request, taskId)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const body = await request.json().catch(() => ({}));
   const candidateIds = [...new Set((Array.isArray(body.candidateIds) ? body.candidateIds : []).map(String).filter(Boolean))].slice(0, 100);
   if (!candidateIds.length) return Response.json({ error: "candidateIds is required" }, { status: 400 });

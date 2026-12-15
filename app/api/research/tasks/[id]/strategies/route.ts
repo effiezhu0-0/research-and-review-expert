@@ -1,3 +1,4 @@
+import { taskAccess } from "../../../taskAccess";
 import { ensureResearchSchema, researchEnv } from "../../../store";
 import { requestAgentRuntime } from "../../../../../lib/agentRuntime";
 
@@ -89,10 +90,16 @@ function projectStrategyInstruction(payload: string) {
   } catch { return ""; }
 }
 
-function parseToolArguments(message: { tool_calls?: Array<{ function?: { name?: string; arguments?: string } }> } | undefined) {
+function parseStrategyResult(message: { content?: string; tool_calls?: Array<{ function?: { name?: string; arguments?: string } }> } | undefined) {
   const call = message?.tool_calls?.find((item) => item.function?.name === "report_design_strategy");
-  if (!call?.function?.arguments) throw new Error("策略模型没有返回结构化结果");
-  return JSON.parse(call.function.arguments);
+  const raw = call?.function?.arguments || message?.content?.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
+  if (!raw) throw new Error("策略模型没有返回结构化结果");
+  const result = JSON.parse(raw);
+  if (typeof result?.summary !== "string" || ![result.opportunities, result.strategies, result.directions].every(Array.isArray)
+    || [...result.opportunities, ...result.strategies].some((item) => !Array.isArray(item?.evidenceCandidateIds))) {
+    throw new Error("策略模型返回的结果格式不完整");
+  }
+  return result;
 }
 
 function localEvidenceFallback(sources: Array<{ id: string; title: string; summary: string; keywords: string[]; userFeedback: string[] }>) {
@@ -101,7 +108,7 @@ function localEvidenceFallback(sources: Array<{ id: string; title: string; summa
   const themes = [...new Set(sources.flatMap((source) => source.keywords).filter(Boolean))].slice(0, 4);
   const theme = (index: number, fallback: string) => themes[index] || fallback;
   return {
-    summary: "Agent 网关暂不可用，已基于所选案例摘要与用户反馈生成可编辑的证据归纳版本。",
+    summary: "Agent 生成失败，已基于研究案例摘要与用户反馈生成可编辑的证据归纳版本。",
     opportunities: [
       { title: `强化${theme(0, "核心利益")}`, detail: sources[0]?.summary || "从所选案例中提炼核心价值和参与动机。", metric: "参与率", evidenceCandidateIds: evidenceIds.slice(0, 2) },
       { title: `优化${theme(1, "参与路径")}`, detail: sources[1]?.summary || sources[0]?.summary || "减少理解和操作成本，观察关键步骤流失。", metric: "完成率", evidenceCandidateIds: evidenceIds.slice(0, 2) },
@@ -114,9 +121,10 @@ function localEvidenceFallback(sources: Array<{ id: string; title: string; summa
   };
 }
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const row = await researchEnv().DB.prepare(
     "SELECT result, source_candidate_ids, model, updated_at FROM research_strategies WHERE task_id = ?"
   ).bind(id).first<Record<string, unknown>>();
@@ -132,8 +140,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const runtime = researchEnv();
-  const body = await request.json().catch(() => ({})) as { force?: boolean };
+  const body = await request.json().catch(() => ({})) as { force?: boolean; libraryTaskIds?: unknown };
   const existing = await runtime.DB.prepare(
     "SELECT result, source_candidate_ids, model, updated_at FROM research_strategies WHERE task_id = ?"
   ).bind(id).first<Record<string, unknown>>();
@@ -150,13 +159,32 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     .bind(id).first<{ payload: string }>();
   if (!task) return Response.json({ error: "research_task_not_found" }, { status: 404 });
 
-  const selected = await runtime.DB.prepare(
-    `SELECT id, title, url, excerpt, keywords, valuable_comments
-     FROM research_candidates WHERE task_id = ? AND selected = 1 AND excluded = 0
-     ORDER BY relevance DESC, captured_at DESC`
-  ).bind(id).all<CandidateRow>();
-  if (!selected.results.length) {
-    return Response.json({ error: "请先选择至少一个案例作为策略依据" }, { status: 400 });
+  const useLibrary = Array.isArray(body.libraryTaskIds);
+  const requestedTaskIds: unknown[] = Array.isArray(body.libraryTaskIds) ? body.libraryTaskIds : [];
+  const taskIds = [...new Set([id, ...requestedTaskIds.filter((value): value is string => typeof value === "string")])];
+  const rows = await Promise.all(taskIds.map(async (taskId) => {
+    if (taskId !== id && !await taskAccess(request, taskId)) return [];
+    const candidates = await runtime.DB.prepare(
+      `SELECT id, title, url, excerpt, keywords, valuable_comments
+       FROM research_candidates WHERE task_id = ? AND excluded = 0
+         AND ${useLibrary ? "COALESCE(source, '') <> 'xiaohongshu_visual'" : "selected = 1"}
+       ORDER BY relevance DESC, captured_at DESC`
+    ).bind(taskId).all<CandidateRow>();
+    if (!useLibrary) return candidates.results;
+
+    const evidence = await runtime.DB.prepare(
+      `SELECT id, title, url, original_text AS excerpt, keywords, '[]' AS valuable_comments
+       FROM research_evidence WHERE task_id = ? ORDER BY captured_at DESC`
+    ).bind(taskId).all<CandidateRow>();
+    return [...candidates.results, ...evidence.results.filter((row) =>
+      !/你访问的页面不见了|当前笔记暂时无法浏览|页面不存在/i.test(`${row.title} ${row.excerpt}`)
+    )];
+  }));
+  const selected = rows.flat();
+  if (!selected.length) {
+    return Response.json({
+      error: useLibrary ? "当前项目的用户研究案例库暂无可用记录" : "请先选择至少一个案例作为策略依据",
+    }, { status: 400 });
   }
   let agent;
   try {
@@ -167,7 +195,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return Response.json({ error: error instanceof Error ? error.message : "个人 AI 配置无效" }, { status: 400 });
   }
 
-  const sources = selected.results.map((item) => ({
+  const sources = selected.map((item) => ({
     id: item.id,
     title: item.title,
     url: item.url,
@@ -178,26 +206,36 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   let result;
   let fallbackReason = "";
   try {
-    const response = await agent.chatCompletions({
-        messages: [{ role: "user", content: ["你是设计研究策略分析师。仅根据给定项目需求、小红书帖子摘要和用户评论提炼策略。", "必须区分事实与推断；不得虚构用户反馈、案例或效果数据。证据不足时用风险和待验证指标表达。", "策略应具体但保持通用设计层级，不照抄帖子，不提及与输入无关的品牌或具体业务。", "策略 metric 请优先围绕互联网电商互动体验设计，采用参与转化率、入口点击率、任务完成率、奖励领取率、次日回访率、重复参与率、关键步骤流失率、体验反馈率等可理解指标；每项指标不超过10个汉字，避免‘关键步骤状态识别正确率’等不清晰术语。所有设计方向标题只写方向本身，不加‘优先方向’‘备选方向’‘有限探索方向’‘有限替代方向’‘替代方向’‘探索方向’等定位或优先级前缀。方向中的 flow 必须是用户可感知的连续步骤，每步使用短句；test 面向设计师，使用‘确认体验可落地’‘与产品、研发对齐关键体验’‘确认关键步骤可被观察’‘在有限范围上线观察体验’‘与当前方案对照’‘持续关注体验反馈并迭代’等表达。不要使用埋点验收、灰度发布、分流对照、账本、弱网幂等等工程或数据术语；也不要建议小样本、可点击原型或单人版本测试，除非项目需求明确要求。", `项目需求：${task.payload}`, projectStrategyInstruction(task.payload), `研究证据：${JSON.stringify(sources)}`].join("\n") }],
+    const prompt = ["你是设计研究策略分析师。仅根据给定项目需求、用户研究案例摘要、反馈原文和用户评论提炼策略。", "必须区分事实与推断；不得虚构用户反馈、案例或效果数据。证据不足时用风险和待验证指标表达。", "策略应具体但保持通用设计层级，不照抄帖子，不提及与输入无关的品牌或具体业务。", "策略 metric 请优先围绕互联网电商互动体验设计，采用参与转化率、入口点击率、任务完成率、奖励领取率、次日回访率、重复参与率、关键步骤流失率、体验反馈率等可理解指标；每项指标不超过10个汉字，避免‘关键步骤状态识别正确率’等不清晰术语。所有设计方向标题只写方向本身，不加‘优先方向’‘备选方向’‘有限探索方向’‘有限替代方向’‘替代方向’‘探索方向’等定位或优先级前缀。方向中的 flow 必须是用户可感知的连续步骤，每步使用短句；test 面向设计师，使用‘确认体验可落地’‘与产品、研发对齐关键体验’‘确认关键步骤可被观察’‘在有限范围上线观察体验’‘与当前方案对照’‘持续关注体验反馈并迭代’等表达。不要使用埋点验收、灰度发布、分流对照、账本、弱网幂等等工程或数据术语；也不要建议小样本、可点击原型或单人版本测试，除非项目需求明确要求。", `项目需求：${task.payload}`, projectStrategyInstruction(task.payload), `研究证据：${JSON.stringify(sources)}`].join("\n");
+    let response = await agent.chatCompletions({
+        messages: [{ role: "user", content: prompt }],
         tools: [strategyTool],
         tool_choice: { type: "function", function: { name: "report_design_strategy" } },
         stream: false,
     });
+    if (response.status === 400 && /function tools[^.]*not supported/i.test(await response.clone().text())) {
+      response = await agent.chatCompletions({
+        messages: [{
+          role: "user",
+          content: `${prompt}\n仅返回一个 JSON 对象，按以下 JSON Schema 填写：${JSON.stringify(strategyTool.function.parameters)}`,
+        }],
+        stream: false,
+      });
+    }
     if (!response.ok) throw new Error(`策略模型返回 ${response.status}：${(await response.text()).replace(/\s+/g, " ").slice(0, 180)}`);
-    const payload = await response.json() as { choices?: Array<{ message?: Parameters<typeof parseToolArguments>[0] }> };
-    result = parseToolArguments(payload.choices?.[0]?.message);
+    const payload = await response.json() as { choices?: Array<{ message?: Parameters<typeof parseStrategyResult>[0] }> };
+    result = parseStrategyResult(payload.choices?.[0]?.message);
   } catch (error) {
     fallbackReason = error instanceof Error && error.message === "fetch failed" ? "Agent 网关无法连接，请检查公司网络或 DNS" : error instanceof Error ? error.message : "Agent 网关暂不可用";
     result = localEvidenceFallback(sources);
   }
-  const allowedIds = new Set(selected.results.map((item) => item.id));
+  const allowedIds = new Set(selected.map((item) => item.id));
   for (const item of [...result.opportunities, ...result.strategies]) {
     item.evidenceCandidateIds = item.evidenceCandidateIds.filter((candidateId: string) => allowedIds.has(candidateId));
   }
 
   const now = new Date().toISOString();
-  const ids = selected.results.map((item) => item.id);
+  const ids = selected.map((item) => item.id);
   await runtime.DB.prepare(
     `INSERT INTO research_strategies (task_id, result, source_candidate_ids, model, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?)
@@ -206,4 +244,39 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   ).bind(id, JSON.stringify(result), JSON.stringify(ids), fallbackReason ? "local-evidence-fallback" : agent.config.model, now, now).run();
 
   return Response.json({ strategy: result, sourceCandidateIds: ids, updatedAt: now, fallback: Boolean(fallbackReason), warning: fallbackReason || undefined }, { status: 201 });
+}
+
+export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  await ensureResearchSchema();
+  const { id } = await context.params;
+  if (!await taskAccess(request, id)) {
+    return Response.json({ error: "任务不存在或无访问权限" }, { status: 404 });
+  }
+
+  const body = await request.json().catch(() => null);
+  const sections = ["opportunities", "strategies", "directions"] as const;
+  if (typeof body?.updatedAt !== "string" || !Array.isArray(body.items) || !body.items.length
+    || body.items.some((item: unknown) => typeof item !== "string" || !/^(opportunities|strategies|directions):\d+$/.test(item))) {
+    return Response.json({ error: "请选择要删除的内容" }, { status: 400 });
+  }
+
+  const { DB } = researchEnv();
+  const row = await DB.prepare("SELECT result, updated_at FROM research_strategies WHERE task_id = ?")
+    .bind(id).first<{ result: string; updated_at: string }>();
+  if (!row) return Response.json({ error: "策略记录不存在" }, { status: 404 });
+  const conflict = () => Response.json({ error: "策略内容已更新，请刷新后重新选择。" }, { status: 409 });
+  if (row.updated_at !== body.updatedAt) return conflict();
+
+  const strategy = JSON.parse(row.result);
+  const selected = new Set<string>(body.items);
+  for (const section of sections) {
+    strategy[section] = (strategy[section] || []).filter((_: unknown, index: number) => !selected.has(`${section}:${index}`));
+  }
+
+  const updatedAt = new Date().toISOString();
+  const update = await DB.prepare(
+    "UPDATE research_strategies SET result = ?, updated_at = ? WHERE task_id = ? AND updated_at = ? AND result = ?"
+  ).bind(JSON.stringify(strategy), updatedAt, id, row.updated_at, row.result).run();
+  if (!update.meta.changes) return conflict();
+  return Response.json({ strategy, updatedAt });
 }

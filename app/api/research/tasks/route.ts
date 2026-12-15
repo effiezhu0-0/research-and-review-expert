@@ -33,10 +33,11 @@ export async function POST(request: Request) {
   return Response.json({ id, status: "queued", createdAt: now }, { status: 201 });
 }
 
-export async function GET() {
+export async function GET(request:Request) {
+  let owner;try {owner=await researchOwner(request);}catch{return Response.json({error:"身份验证失败"},{status:401});}
   await ensureResearchSchema();
   const result = await researchEnv().DB.prepare(
-    "SELECT * FROM research_tasks ORDER BY created_at DESC LIMIT 20"
-  ).all();
+    "SELECT * FROM research_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT 20"
+  ).bind(owner.id).all();
   return Response.json({ tasks: result.results.map((row) => taskRow(row as Record<string, unknown>)) });
 }

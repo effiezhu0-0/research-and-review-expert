@@ -161,12 +161,12 @@ test("personal AI settings remain in the current browser and use unified request
     readFile(new URL("app/lib/personalAgentConfig.ts", root), "utf8"),
     readFile(new URL("app/components/DashboardSidebar.tsx", root), "utf8"),
   ]);
-  assert.match(settings, /仅保存在当前浏览器/);
-  assert.match(settings, /供看板内的模型功能使用/);
-  assert.match(settings, /从你购买或申请 API 的服务商文档中复制/);
+  assert.match(settings, /连接个人 AI 服务与本机采集助手/);
+  assert.match(settings, /syncWorkerConfig/);
+  assert.match(settings, /placeholder="输入 API 地址"/);
   assert.match(settings, /personal-ai-close/);
-  assert.match(settings, /生成本机配对信息/);
-  assert.match(settings, /登录状态已失效/);
+  assert.match(settings, /生成连接信息/);
+  assert.match(settings, /测试 AI 连接/);
   assert.match(settings, /type="password"/);
   assert.match(config, /localStorage/);
   assert.match(config, /x-design-lab-agent-api-key/);
@@ -184,7 +184,9 @@ test("personal workers are paired and claim only their owner's tasks", async () 
   assert.match(claim, /research_worker_pairs/);
   assert.match(claim, /AND owner_id = \?/);
   assert.match(claim, /executionRequested/);
-  assert.match(pair, /research_worker_pairs/);
+  assert.match(pair, /worker_connect_codes/);
+  const connect = await readFile(new URL("app/api/workers/connect/route.ts", root), "utf8");
+  assert.match(connect, /research_worker_pairs/);
   assert.match(worker, /WORKER_OWNER_ID/);
   assert.match(worker, /WORKER_PAIR_TOKEN/);
   assert.match(taskRoute, /owner_id, owner_name/);

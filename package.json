@@ -13,7 +13,9 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
     "agent:worker": "node --env-file-if-exists=.env scripts/playwright-research-worker.mjs",
-    "design-lab": "node --env-file-if-exists=.env scripts/start-design-lab.mjs"
+    "design-lab": "node --env-file-if-exists=.env scripts/start-design-lab.mjs",
+    "collector:package": "node scripts/package-collector.mjs",
+    "test:collector": "node --test tests/worker-connection.test.mjs"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",

@@ -1,20 +1,15 @@
 import { researchOwner, tokenHash } from "../../research/identity";
-import { ensureResearchSchema, researchEnv } from "../../research/store";
+import { json, workerSchema } from "../session";
 
 export async function POST(request: Request) {
   try {
-    await ensureResearchSchema();
     const owner = await researchOwner(request);
-    const token = `dlw_${crypto.randomUUID().replace(/-/g, "")}`;
-    const now = new Date().toISOString();
-    await researchEnv().DB.prepare(
-      `INSERT INTO research_worker_pairs (owner_id, owner_name, token_hash, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(owner_id) DO UPDATE SET owner_name = excluded.owner_name, token_hash = excluded.token_hash, updated_at = excluded.updated_at`
-    ).bind(owner.id, owner.name, await tokenHash(token), now, now).run();
-    return Response.json({ ownerId: owner.id, ownerName: owner.name, pairToken: token });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "未知错误";
-    return Response.json({ error: `生成本机配对信息失败：${message}` }, { status: 500 });
-  }
+    const DB = await workerSchema();
+    const existing=await DB.prepare("SELECT worker_id FROM worker_connection WHERE owner_id=?").bind(owner.id).first<{worker_id:string}>();
+    if(existing && existing.worker_id!=="pending")return json({error:"请先解除现有设备绑定"},409);
+    const code = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
+    await DB.prepare("DELETE FROM worker_connect_codes WHERE expires_at < ? OR owner_id = ?").bind(Date.now(), owner.id).run();
+    await DB.prepare("INSERT INTO worker_connect_codes VALUES (?, ?, ?, ?)").bind(await tokenHash(code), owner.id, owner.name, Date.now() + 300000).run();
+    return json({ code, expiresIn: 300 });
+  } catch { return json({ error: "无法生成连接码，请确认当前身份" }, 401); }
 }

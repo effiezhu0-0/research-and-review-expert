@@ -58,6 +58,10 @@ export default function ResearchPage() {
         .then((response) => response.ok ? response.json() : null)
         .then((data) => {
           const activity = data?.task?.activity;
+          if (["queued", "running", "awaiting_competitor_confirmation", "awaiting_visual_confirmation", "needs_login"].includes(data?.task?.status)
+            || (data?.task?.status === "cancelled" && data.task.error === "用户已取消采集")) {
+            setResearching(true);
+          }
           if (activity?.visualDirectionsConfirmed && Array.isArray(activity.visualDirections)) {
             setSelectedVisualDirections(activity.visualDirections.map((direction: { label?: unknown }) => String(direction?.label || "")).filter(Boolean));
           }
@@ -66,14 +70,14 @@ export default function ResearchPage() {
       if (shouldStart) {
         fetch(`/api/research/tasks/${taskId}`, { cache: "no-store" })
           .then((response) => response.ok ? response.json() : null)
-          .then((data) => fetch(`/api/research/tasks/${taskId}`, {
+          .then((data) => data?.task?.status === "queued" && !data.task.activity?.executionRequested ? fetch(`/api/research/tasks/${taskId}`, {
             method: "PATCH",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               status: "queued",
               activity: { ...(data?.task?.activity || {}), executionRequested: true, executionRequestedAt: new Date().toISOString() },
             }),
-          }))
+          }) : null)
           .catch(() => undefined);
       }
       fetch(`/api/research/tasks/${taskId}/strategies`, { cache: "no-store" })

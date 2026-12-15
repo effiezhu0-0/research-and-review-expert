@@ -2,6 +2,8 @@ import { env } from "cloudflare:workers";
 
 type RuntimeEnv = {
   DB: D1Database;
+  DESIGN_LAB_LOCAL_AUTH?: string;
+  DESIGN_LAB_AUTH_PROVIDER?: string;
   EVIDENCE?: R2Bucket;
   AGENT_API_BASE?: string;
   AGENT_API_KEY?: string;

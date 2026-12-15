@@ -42,3 +42,9 @@ next-env.d.ts
 /outputs/
 /work/
 /.design-lab/
+
+/public/downloads/
+
+/library-read-*/
+/generated_images/
+*.tsbuildinfo

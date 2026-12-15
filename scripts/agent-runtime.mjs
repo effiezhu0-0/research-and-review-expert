@@ -18,8 +18,9 @@ export function createLocalAgentRuntime(options = {}) {
     enabled,
     async chatCompletions(body) {
       if (!enabled) throw new Error("本地 Agent Runtime 尚未配置");
-      return fetch(endpoint(config.apiBase), {
+      const response = await fetch(endpoint(config.apiBase), {
         method: "POST",
+        redirect: "manual",
         signal: AbortSignal.timeout(config.timeoutMs),
         headers: {
           "content-type": "application/json",
@@ -27,6 +28,10 @@ export function createLocalAgentRuntime(options = {}) {
         },
         body: JSON.stringify({ ...body, model: config.model }),
       });
+      if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+        throw new Error("AI 服务地址返回了重定向，请检查服务地址");
+      }
+      return response;
     },
   };
 }

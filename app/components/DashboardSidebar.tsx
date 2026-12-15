@@ -14,7 +14,7 @@ type DashboardSidebarProps = {
 
 function SidebarBrand() {
   return <div className="brand">
-    <span className="lab-mark" aria-hidden="true"><img src="/design-lab-logo-purple.png" alt="" /></span>
+    <span className="lab-mark" aria-hidden="true"><img src="/design-lab-brand.png" alt="" /></span>
     <div><strong>设计调研与评审专家</strong><span>AI 设计工作台</span></div>
   </div>;
 }
@@ -117,11 +117,13 @@ function SidebarProfile({ displayName }: { displayName: string }) {
 }
 
 export default function DashboardSidebar({ active, projectActive = false }: DashboardSidebarProps) {
-  const [displayName] = useState("Effie");
+  const [displayName,setDisplayName] = useState("当前使用者");
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState("");
   const go = (path: string) => { window.location.href = path; };
   useEffect(() => {
+    personalIdentityHeaders();
+    void fetch("/api/account",{cache:"no-store"}).then(r=>r.json()).then(v=>setDisplayName(v.displayName||"当前使用者")).catch(()=>{});
     queueMicrotask(() => {
       try {
         setProjects(readSavedProjects());

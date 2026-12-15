@@ -1,11 +1,13 @@
+import { taskAccess } from "../../../../../../taskAccess";
 import { ensureResearchSchema, researchEnv } from "../../../../../../store";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string; candidateId: string; index: string }> },
 ) {
   await ensureResearchSchema();
   const { id, candidateId, index } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const row = await researchEnv().DB.prepare(
     "SELECT media_keys FROM research_candidates WHERE task_id = ? AND id = ?"
   ).bind(id, candidateId).first<{ media_keys?: string }>();

@@ -158,7 +158,7 @@ try {
   if (process.env.WORKER_OWNER_ID && process.env.WORKER_PAIR_TOKEN) {
     startChild(process.execPath, ["scripts/playwright-research-worker.mjs"], "Playwright研究服务");
   } else {
-    console.log("提示：本机 Worker 尚未配对。请先在看板左下角三个点中生成配对信息，再重新运行此命令。");
+    console.log("提示：本机 Worker 尚未配对。请在看板左下角服务配置中下载并连接采集助手。");
   }
   await openDashboard();
 

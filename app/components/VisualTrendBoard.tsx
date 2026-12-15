@@ -1,5 +1,6 @@
 "use client";
 
+import OfficialTrendSource, { type OfficialTrendSourceData } from "./OfficialTrendSource";
 import { useEffect, useMemo, useState } from "react";
 import PlatformLogo from "./PlatformLogo";
 import { normalizeDesignField, researchProfiles } from "../lib/researchProfiles";
@@ -29,7 +30,7 @@ type VisualSample = {
 };
 
 type SelectedTrend = { label?: string; searchTerm?: string; sourceNames?: string[]; rationale?: string };
-type OfficialTrendReport = { sources: Array<{ name: string; url?: string; summary: string; trends: string[] }> };
+type OfficialTrendReport = { sources: OfficialTrendSourceData[] };
 
 const monthsAgo = (date: Date, months: number) => new Date(date.getFullYear(), date.getMonth() - months, date.getDate());
 const uniqueCount = (values: string[]) => new Set(values.filter(Boolean)).size;
@@ -173,10 +174,7 @@ export default function VisualTrendBoard({ onSave }: { onSave?: () => void }) {
 
       {officialTrendReport?.sources?.length ? <section className="official-trend-report">
         <header><div><small>OFFICIAL TREND RESEARCH</small><h3>官方趋势调研</h3></div><p>独立整理自官方来源，不参与下方竞品视觉方向的生成。</p></header>
-        <div className="official-trend-report-grid">{officialTrendReport.sources.map((source) => <article key={source.name}>
-          <div><strong>{source.name}</strong>{source.url && <a href={source.url} target="_blank" rel="noreferrer">查看来源</a>}</div>
-          <p>{source.summary}</p><ul>{source.trends.map((trend) => <li key={trend}>{trend}</li>)}</ul>
-        </article>)}</div>
+        <div className="official-trend-report-grid">{officialTrendReport.sources.map((source) => <OfficialTrendSource key={source.name} source={source} />)}</div>
       </section> : null}
 
       {trends.length ? <div className="visual-trend-list">{trends.map((trend, index) => (

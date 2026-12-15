@@ -1,6 +1,9 @@
 import type { ReactNode, SVGProps } from "react";
 
 export type NightingaleIconName =
+  | "laptop"
+  | "download"
+  | "copy"
   | "archive"
   | "arrowLeft"
   | "arrowRight"
@@ -36,6 +39,9 @@ type Props = SVGProps<SVGSVGElement> & {
 export default function NightingaleIcon({ name, size = 20, ...props }: Props) {
   const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
   const paths: Record<NightingaleIconName, ReactNode> = {
+    laptop: <><rect {...common} x="4" y="4.5" width="16" height="12.5" rx="1.5"/><path {...common} d="M4 16.5 2.5 19a1 1 0 0 0 1 1.5h17a1 1 0 0 0 1-1.5L20 16.5M10 18h4"/></>,
+    copy: <><rect {...common} x="8" y="8" width="12.5" height="12.5" rx="2"/><path {...common} d="M15.75 8V5.5a2 2 0 0 0-2-2H5.5a2 2 0 0 0-2 2v8.25a2 2 0 0 0 2 2H8"/></>,
+    download: <><path {...common} d="M12 3.5v12m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 16v3A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-3"/></>,
     arrowLeft: <><path {...common} d="M19.5 12h-15" /><path {...common} d="m11 5.5-6.5 6.5 6.5 6.5" /></>,
     arrowRight: <><path {...common} d="M4.5 12h15" /><path {...common} d="m13 5.5 6.5 6.5-6.5 6.5" /></>,
     arrowUp: <><path {...common} d="M12 19.5v-15" /><path {...common} d="m5.5 11 6.5-6.5 6.5 6.5" /></>,

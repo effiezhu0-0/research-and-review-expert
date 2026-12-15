@@ -1,3 +1,5 @@
+import { isLocalDashboard, validatePersonalApiUrl } from "../../scripts/personal-api-url.mjs";
+
 export type AgentRuntimeConfig = {
   apiBase: string;
   model: string;
@@ -7,6 +9,7 @@ export type AgentRuntimeConfig = {
 };
 
 type AgentEnvironment = {
+  DESIGN_LAB_LOCAL_AUTH?: string;
   AGENT_API_BASE?: string;
   AGENT_MODEL?: string;
   AGENT_API_KEY?: string;
@@ -49,9 +52,10 @@ export function resolveAgentRuntime(
   }
 
   let url: URL;
-  try { url = new URL(apiBase); } catch { throw new Error("AI 服务地址格式不正确"); }
-  if (hasPersonalValue && (url.protocol !== "https:" || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname))) {
-    throw new Error("浏览器个人 AI 配置仅支持 HTTPS 公网接口；HTTP 内网模型继续由本地 Worker 配置");
+  if (hasPersonalValue) {
+    url = validatePersonalApiUrl(apiBase, environment.DESIGN_LAB_LOCAL_AUTH === "true" && isLocalDashboard(request.url));
+  } else {
+    try { url = new URL(apiBase); } catch { throw new Error("AI 服务地址格式不正确"); }
   }
   if (!hasPersonalValue && !["http:", "https:"].includes(url.protocol)) {
     throw new Error("AGENT_API_BASE 必须是 HTTP 或 HTTPS 地址");
@@ -72,6 +76,7 @@ export function createAgentRuntime(config: AgentRuntimeConfig) {
     async chatCompletions(body: ChatCompletionBody) {
       const response = await fetch(normalizeEndpoint(config.apiBase), {
         method: "POST",
+        redirect: "manual",
         signal: AbortSignal.timeout(config.timeoutMs),
         headers: {
           "content-type": "application/json",
@@ -79,6 +84,9 @@ export function createAgentRuntime(config: AgentRuntimeConfig) {
         },
         body: JSON.stringify({ ...body, model: config.model }),
       });
+      if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+        throw new Error("AI 服务地址返回了重定向，请检查服务地址");
+      }
       return response;
     },
   };

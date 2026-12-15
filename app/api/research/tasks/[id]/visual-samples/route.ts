@@ -1,3 +1,4 @@
+import { taskAccess } from "../../../taskAccess";
 import { ensureResearchSchema, isResearchTaskCancelled, researchEnv } from "../../../store";
 
 function visualSampleRow(row: Record<string, unknown>) {
@@ -25,9 +26,10 @@ function visualSampleRow(row: Record<string, unknown>) {
   };
 }
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const result = await researchEnv().DB.prepare(
     "SELECT * FROM research_visual_samples WHERE task_id = ? ORDER BY captured_at DESC"
   ).bind(id).all();
@@ -37,6 +39,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (!await taskAccess(request, taskId)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   if (await isResearchTaskCancelled(taskId)) return Response.json({ error: "Task cancelled" }, { status: 409 });
   const body = await request.json();
   if (!["xiaohongshu", "behance", "pinterest", "huaban", "dribbble", "zcool"].includes(body.platform)) {
@@ -82,6 +85,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (!await taskAccess(request, taskId)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const params = new URL(request.url).searchParams;
   const sampleId = params.get("sampleId");
   if (!sampleId && params.get("all") !== "1") {

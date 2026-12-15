@@ -1,8 +1,10 @@
+import { taskAccess } from "../../../taskAccess";
 import { ensureResearchSchema, isResearchTaskCancelled, researchEnv } from "../../../store";
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id } = await context.params;
+  if (!await taskAccess(request, id)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   const result = await researchEnv().DB.prepare(
     "SELECT * FROM research_evidence WHERE task_id = ? ORDER BY captured_at DESC"
   ).bind(id).all();
@@ -40,6 +42,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await ensureResearchSchema();
   const { id: taskId } = await context.params;
+  if (!await taskAccess(request, taskId)) return Response.json({error:"任务不存在或无访问权限"},{status:404});
   if (await isResearchTaskCancelled(taskId)) return Response.json({ error: "Task cancelled" }, { status: 409 });
   const body = await request.json();
   const items = Array.isArray(body.evidence) ? body.evidence : [];
